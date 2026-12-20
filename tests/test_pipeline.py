@@ -62,7 +62,11 @@ def test_normalize_mark_general_cleanups():
     assert _normalize_mark("АBВГ-6,0 LC/UPC") == "АВВГ-6,0 LC/UPC"
     assert _normalize_mark("ТМП-P 4-6") == "ТМП-Р 4-6"
     assert _normalize_mark("ПHД Ф25") == "ПНД Ф25"
-    assert _normalize_mark("М3B-100") == "МЗВ-100"
+    assert _normalize_mark("ГП3С-100") == "ГПЗС-100"
+    assert _normalize_mark("В3А") == "В3А"
+    assert _normalize_mark("В3Г") == "В3Г"
+    assert _normalize_mark("А3В-100") == "А3В-100"
+    assert _normalize_mark("М3К-50") == "М3К-50"
     assert _normalize_mark("ЛП-100x50") == "ЛП-100х50"
     assert _normalize_mark("ПЭ63 SDR17 IP65") == "ПЭ63 SDR17 IP65"
 
@@ -74,14 +78,16 @@ def test_resolve_document_mark_consensus():
         {"page": 3, "pos": "1.2", "name": "Муфта", "mark": "ABBM-10 LC/UPC", "unit": "шт", "qty": 1},
         {"page": 3, "pos": "1.3", "name": "Датчик", "mark": "DU-200 IP65 BY SDR", "unit": "шт", "qty": 1},
         {"page": 3, "pos": "1.4", "name": "Блок питания", "mark": "230V AC 10 CM U-PO-10", "unit": "шт", "qty": 1},
+        {"page": 3, "pos": "1.5", "name": "Витая пара", "mark": "UTP CAT-5e MAX-100 COM-232", "unit": "м", "qty": 1},
     ]
     wrks = [
-        {"page": 2, "name": "Прокладка кабеля АВВМ-10 по опоре на ас см от но", "unit": "км", "qty": 1},
+        {"page": 2, "name": "Прокладка кабеля АВВМ-10 по опоре на ас см от но САТ МАХ СОМ", "unit": "км", "qty": 1},
     ]
     resolve_document_mark_consensus(mats, wrks)
     assert mats[1]["mark"] == "АВВМ-10 LC/UPC"
     assert mats[2]["mark"] == "DU-200 IP65 BY SDR"
     assert mats[3]["mark"] == "230V AC 10 CM U-PO-10"
+    assert mats[4]["mark"] == "UTP CAT-5e MAX-100 COM-232"
 
 
 def test_refine_mark_secondary_digit_guards():
@@ -94,10 +100,10 @@ def test_refine_mark_secondary_digit_guards():
     img = np.full((36, 160, 3), 255, dtype=np.uint8)
     img[10:26, 20:140] = 20
 
-    def _run_case(init_txt: str, init_score: float, sec_txt: str, sec_score: float) -> str:
+    def _run_case(init_txt: str, init_score: float, sec_txt: str, sec_score: float, cell_img=img) -> str:
         eng = LocalOCREngine.__new__(LocalOCREngine)
-        eng._mark_rec = lambda _img, **_kw: SimpleNamespace(txts=[sec_txt], scores=[sec_score])
-        out_txt, _ = eng.refine_mark_with_secondary(img, init_txt, init_score)
+        eng._mark_rec = lambda _inp: SimpleNamespace(txts=[sec_txt], scores=[sec_score])
+        out_txt, _ = eng.refine_mark_with_secondary(cell_img, init_txt, init_score)
         return out_txt
 
     # Reject numeric decimal overwrite even at high secondary confidence
@@ -111,6 +117,15 @@ def test_refine_mark_secondary_digit_guards():
     assert _run_case("DU-200 IP65", 0.85, "ДУ-200 ИП65", 0.99) == "DU-200 IP65"
     # Respect standard exclusions (BY/EN/ISO/IEC/DIN)
     assert _run_case("TY BY 12345.001", 0.85, "ТУ ВУ 12345.001", 0.99) == "TY BY 12345.001"
+    # 300-DPI single-line mark (h=60px inside 90px cell) must be accepted
+    img_300 = np.full((90, 240, 3), 255, dtype=np.uint8)
+    img_300[15:75, 20:220] = 20
+    assert _run_case("M3B-100", 0.85, "МЗВ-100", 0.95, cell_img=img_300) == "МЗВ-100"
+    # Two-line crop must be rejected so single-line rec_only never drops a line
+    img_2line = np.full((90, 240, 3), 255, dtype=np.uint8)
+    img_2line[14:32, 20:200] = 20
+    img_2line[46:64, 20:200] = 20
+    assert _run_case("M3B-100", 0.85, "МЗВ-100", 0.99, cell_img=img_2line) == "M3B-100"
 
 
 def test_is_valid_unit_rejects_ordinary_words():
@@ -125,6 +140,7 @@ def test_parse_qty_variants():
     assert parse_qty("29") == 29
     assert parse_qty("2,4") == 2.4
     assert parse_qty("1 250,5") == 1250.5
+    assert parse_qty("4.") == 4
     assert parse_qty("-") is None
     assert parse_qty("–") is None
     assert parse_qty("—") is None
@@ -332,3 +348,193 @@ def test_offline_socket_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     pdf = tmp_path / "blank_offline.pdf"
     generate_blank_pdf(pdf)
     assert run_pipeline(pdf) == {"materials": [], "works": []}
+
+
+def test_classifier_headerless_continuation_and_synonyms():
+    # Probe 1: Headerless continuation with title in stamp must keep header_rows == 0
+    cls_cont = classify_table(
+        [["1.1", "Труба ПНД", "SDR17", "", "", "м", "10", "", ""]],
+        "Спецификация оборудования",
+        n_cols=9,
+        col_widths_ratio=[0.05, 0.30, 0.17, 0.08, 0.08, 0.07, 0.07, 0.07, 0.11],
+        prev_kind="materials",
+        prev_n_cols=9,
+        prev_widths_ratio=[0.05, 0.30, 0.17, 0.08, 0.08, 0.07, 0.07, 0.07, 0.11],
+    )
+    assert cls_cont.kind == "materials" and cls_cont.header_rows == 0
+
+    # Probe 12: Headerless works continuation whose data cells mention марка/масса/поставщик
+    cls_wrk_cont = classify_table(
+        [["1", "Доставка изделия (марка А, масса 5 кг, поставщик завод)", "шт.", "2"]],
+        "",
+        n_cols=4,
+        col_widths_ratio=[0.08, 0.64, 0.14, 0.14],
+        prev_kind="works",
+        prev_n_cols=4,
+        prev_widths_ratio=[0.08, 0.64, 0.14, 0.14],
+    )
+    assert cls_wrk_cont.kind == "works" and cls_wrk_cont.header_rows == 0
+
+    # Probe 2: Synonyms and caption text above table
+    cls_smr = classify_table(
+        [["№", "Наименование", "Ед. изм.", "Кол."]],
+        "",
+        n_cols=4,
+        col_widths_ratio=[0.08, 0.64, 0.14, 0.14],
+        caption_text="Ведомость объёмов СМР",
+    )
+    assert cls_smr.kind == "works" and cls_smr.header_rows == 1
+
+
+def test_materials_dual_values_summary_units_alnum_pos():
+    for u in ("м.п.", "пог.м", "комплект", "к-т", "упак.", "100шт", "маш.-ч", "чел.-ч"):
+        assert is_valid_unit(normalize_unit(u)), f"Expected valid standard unit: {u!r}"
+    rows = [
+        ParsedRow([_cell("Поз."), _cell("Наименование"), _cell("Марка"), _cell(""), _cell(""), _cell("Ед."), _cell("Кол.")]),
+        ParsedRow([_cell("1а"), _cell("Плита монтажная"), _cell("ПМ-1"), _cell(""), _cell(""), _cell("шт./м²"), _cell("4/1")]),
+        ParsedRow([_cell("А1"), _cell("Крепёж"), _cell("КР-1"), _cell(""), _cell(""), _cell("к-т"), _cell("2")]),
+        ParsedRow([_cell(""), _cell("Итого по разделу 1"), _cell(""), _cell(""), _cell(""), _cell("шт."), _cell("6")]),
+        ParsedRow([_cell(""), _cell("Всего материалов"), _cell(""), _cell(""), _cell(""), _cell("шт."), _cell("6")]),
+    ]
+    roles = {"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6}
+    mats, _ = parse_materials_table(rows, page_num=3, col_roles=roles, header_rows=1)
+    assert len(mats) == 3
+    assert (mats[0]["pos"], mats[0]["unit"], mats[0]["qty"]) == ("1а", "шт", 4)
+    assert (mats[1]["pos"], mats[1]["unit"], mats[1]["qty"]) == ("1а", "м2", 1)
+    assert (mats[2]["pos"], mats[2]["unit"], mats[2]["qty"]) == ("А1", "компл", 2)
+
+
+def test_works_summary_bullets_paren_num_wrapped_dash():
+    rows = [
+        ParsedRow([_cell("№"), _cell("Наименование работ"), _cell("Ед."), _cell("Кол.")]),
+        ParsedRow([_cell("1"), _cell("Прокладка линии:"), _cell(""), _cell("")]),
+        ParsedRow([_cell(""), _cell("• в лотке металлическом"), _cell(""), _cell("")]),
+        ParsedRow([_cell(""), _cell("на высоте 3 м"), _cell("м.п."), _cell("15")]),
+        ParsedRow([_cell("2)"), _cell("Монтаж коробки"), _cell("шт."), _cell("3")]),
+        ParsedRow([_cell(""), _cell("Итого по разделу 1"), _cell("шт."), _cell("3")]),
+        ParsedRow([_cell(""), _cell("Всего"), _cell("м.п."), _cell("15")]),
+    ]
+    roles = {"num": 0, "name": 1, "unit": 2, "qty": 3}
+    wrks, _, _, _, _ = parse_works_table(rows, page_num=2, col_roles=roles, header_rows=1)
+    assert len(wrks) == 2
+    assert wrks[0] == {"page": 2, "name": "Прокладка линии в лотке металлическом на высоте 3 м", "unit": "м.п", "qty": 15}
+    assert wrks[1] == {"page": 2, "name": "Монтаж коробки", "unit": "шт", "qty": 3}
+
+
+def test_column_mapping_kolodtsa_and_no_collisions():
+    from smetchik.parsers import map_materials_columns, map_works_columns
+    wr = map_works_columns([["№", "Ремонт колодца связи", "Ед.", "Кол."]], n_cols=4)
+    assert wr["num"] == 0 and wr["unit"] == 2 and wr["qty"] == 3
+    assert len(set(wr.values())) == len(wr)
+
+    mr = map_materials_columns([["Поз.", "Наименование", "Марка", "Ед.", "Кол."]], n_cols=5)
+    assert len(set(mr.values())) == len(mr)
+    assert mr["unit"] == 3 and mr["qty"] == 4
+
+
+def test_erase_grid_lines_short_table_and_clean_text_delta():
+    import numpy as np
+    from smetchik.ocr_engine import _erase_grid_lines
+    from smetchik.parsers import _clean_text
+
+    assert _clean_text("kM.kaδ") == "kM.kaб"
+
+    img = np.full((360, 800, 3), 255, dtype=np.uint8)
+    for y in (40, 120, 200, 280, 330):
+        img[y:y + 2, 20:780] = 0
+    for x in (20, 220, 480, 780):
+        img[40:332, x:x + 2] = 0
+    text_mask = np.zeros((360, 800), dtype=bool)
+    for bx in range(60, 200, 18):
+        img[145:175, bx:bx + 3] = 0
+        text_mask[145:175, bx:bx + 3] = True
+    cleaned = _erase_grid_lines(img)
+    kept_ratio = float(np.mean(cleaned[text_mask] < 128))
+    assert kept_ratio > 0.85, f"Too many text pixels erased on 360px table: {kept_ratio:.3f}"
+
+
+def test_pdf_loader_respects_vector_redaction(tmp_path: Path):
+    import cv2
+    import fitz
+    import numpy as np
+    from smetchik.pdf_loader import load_pdf_pages
+
+    pdf = tmp_path / "redacted.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=400, height=400)
+    white = np.full((400, 400, 3), 255, dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", white)
+    assert ok
+    page.insert_image(fitz.Rect(0, 0, 400, 400), stream=buf.tobytes())
+    page.draw_rect(fitz.Rect(100, 100, 220, 220), color=(0, 0, 0), fill=(0, 0, 0))
+    doc.save(str(pdf))
+    doc.close()
+
+    loaded = load_pdf_pages(pdf, render_dpi=72)
+    assert len(loaded) == 1 and loaded[0].source == "rendered"
+    assert int(loaded[0].image[150, 150].max()) < 10
+
+
+def test_detect_tables_multi_table_and_tall_merged_row():
+    import numpy as np
+    img = np.full((1800, 1200, 3), 255, dtype=np.uint8)
+    xs = [100, 220, 620, 820, 960, 1100]
+    # Table 1 (top, includes a tall merged row of 420px < 0.45*1800)
+    ys1 = [80, 150, 220, 640, 710]
+    for y in ys1:
+        img[y:y + 3, xs[0]:xs[-1] + 3] = 0
+    for x in xs:
+        img[ys1[0]:ys1[-1] + 3, x:x + 3] = 0
+    # Table 2 (bottom, clearly separated)
+    ys2 = [980, 1050, 1120, 1190, 1260]
+    for y in ys2:
+        img[y:y + 3, xs[0]:xs[-1] + 3] = 0
+    for x in xs:
+        img[ys2[0]:ys2[-1] + 3, x:x + 3] = 0
+
+    tables = detect_tables(img)
+    assert len(tables) == 2, f"Expected 2 tables, got {len(tables)}"
+    assert tables[0].bbox[1] < tables[1].bbox[1]
+    assert tables[0].n_rows == 4 and tables[1].n_rows == 4
+
+
+def test_auditor_p1_regressions():
+    """Regression tests for Round 10 P1 findings (header FP, dual carry-over, cross-page dash)."""
+    from smetchik.classifier import count_header_rows
+
+    # P1 #1: numbered data row containing two header keywords must NEVER count as a header row
+    assert count_header_rows([["1.2", "Щиток, марка ЩРН", "", "", "", "шт", "1", "", "поз. по схеме"]]) == 0
+
+    # P1 #3: dual-value material row extended across a page break must keep BOTH items updated
+    m_roles = {"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6}
+    p1_rows = [
+        ParsedRow([_cell("1.1"), _cell("Плита опорная"), _cell("ПО-1"), _cell(""), _cell(""), _cell("шт./м²"), _cell("4/1")]),
+    ]
+    mats1, grp1 = parse_materials_table(p1_rows, page_num=1, col_roles=m_roles, header_rows=0, return_group=True)
+    assert len(mats1) == 2 and len(grp1) == 2
+    p2_rows = [
+        ParsedRow([_cell(""), _cell("армированная"), _cell("ТУ 99"), _cell(""), _cell(""), _cell(""), _cell("")]),
+    ]
+    mats2, _ = parse_materials_table(p2_rows, page_num=2, col_roles=m_roles, header_rows=0, carry_over_items=grp1, return_group=True)
+    assert len(mats2) == 2
+    assert mats2[0]["name"] == "Плита опорная армированная" and mats2[0]["mark"] == "ПО-1 ТУ 99"
+    assert mats2[1]["name"] == "Плита опорная армированная" and mats2[1]["mark"] == "ПО-1 ТУ 99"
+
+    # P1 #4: wrapped dash-prefixed sub-item crossing a page break must NOT lose its first line
+    w_roles = {"num": 0, "name": 1, "unit": 2, "qty": 3}
+    wp1 = [
+        ParsedRow([_cell("1"), _cell("Прокладка линии:"), _cell(""), _cell("")]),
+        ParsedRow([_cell(""), _cell("- в траншее глубиной"), _cell(""), _cell("")]),
+    ]
+    wr1, par1, req1, refs1, pend1, dash1 = parse_works_table(wp1, page_num=1, col_roles=w_roles, header_rows=0, return_dash=True)
+    assert wr1 == [] and dash1 == "Прокладка линии в траншее глубиной"
+    wp2 = [
+        ParsedRow([_cell(""), _cell("не менее 0,8 м"), _cell("м"), _cell("25")]),
+    ]
+    wr2, _, _, _, _, dash2 = parse_works_table(
+        wp2, page_num=2, col_roles=w_roles, header_rows=0,
+        parent_work=par1, in_required_materials=req1, carry_over_works=refs1,
+        pending_parent_no_qty=pend1, pending_dash_subitem=dash1, return_dash=True,
+    )
+    assert dash2 is None
+    assert wr2 == [{"page": 2, "name": "Прокладка линии в траншее глубиной не менее 0,8 м", "unit": "м", "qty": 25}]
