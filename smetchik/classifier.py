@@ -73,15 +73,11 @@ def is_column_number_row(row_texts: list[str]) -> bool:
 
 
 def _has_header_keywords(row_texts: list[str]) -> bool:
-    joined = _norm(" ".join(row_texts))
-    hits = 0
-    for kw in (
+    kws = (
         "наименов",
         "ед.",
         "единиц",
         "измер",
-        "кол-во",
-        "кол-бо",
         "количеств",
         "коли-",
         "поз",
@@ -100,10 +96,28 @@ def _has_header_keywords(row_texts: list[str]) -> bool:
         "nn",
         "изм",
         "u3m",
+    )
+    kol_re = re.compile(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])")
+    joined = _norm(" ".join(row_texts))
+    hits = sum(1 for kw in kws if kw in joined)
+    if kol_re.search(joined):
+        hits += 1
+    if hits < 2:
+        return False
+    # Never classify a numbered data row (e.g. "1.2 | Щиток, марка ... | шт | 1 | поз. по схеме") as a header
+    non_empty = [t.strip() for t in row_texts if t.strip()]
+    if (
+        len(non_empty) >= 3
+        and re.fullmatch(r"\d+(?:\.\d+)*[а-яёa-z]?[.)]?", non_empty[0], flags=re.IGNORECASE)
+        and any(re.fullmatch(r"\d+(?:[.,]\d+)?", c) for c in non_empty[1:])
     ):
-        if kw in joined:
-            hits += 1
-    return hits >= 2
+        return False
+    cell_hits = 0
+    for cell in row_texts:
+        cn = _norm(cell)
+        if cn and (any(kw in cn for kw in kws) or kol_re.search(cn)):
+            cell_hits += 1
+    return cell_hits >= 2
 
 
 def count_header_rows(rows_texts: list[list[str]]) -> int:
@@ -126,23 +140,23 @@ def classify_table(
     prev_kind: str | None = None,
     prev_n_cols: int | None = None,
     prev_widths_ratio: list[float] | None = None,
+    caption_text: str = "",
 ) -> TableClassification:
     """Classify a detected table into 'materials', 'works', or 'ignore'."""
-    header_joined = _norm(" ".join(" ".join(r) for r in header_texts))
-    tb_norm = _norm(title_block_text)
+    h_rows = count_header_rows(header_texts)
+    header_joined = _norm(" ".join(" ".join(r) for r in header_texts[:h_rows]))
+    tb_norm = _norm(f"{title_block_text} {caption_text}")
 
     # Check negative filters on title block / caption (never on data rows)
     for pat in _NEGATIVE_PATTERNS:
-        if re.search(pat, tb_norm) and not re.search(r"специфик|ведомост\w*\s+объем", tb_norm):
-            return TableClassification("ignore", f"negative_title_block:{pat}", count_header_rows(header_texts))
-
-    h_rows = count_header_rows(header_texts)
+        if re.search(pat, tb_norm) and not re.search(r"специфик|ведомост\w*\s+об[ъь]?ем|\bведомост\w*\s+ра[бд]от\b", tb_norm):
+            return TableClassification("ignore", f"negative_title_block:{pat}", h_rows)
 
     # Strong header signals for Specification (materials)
     mat_hdr = 0
     if re.search(r"\bпоз\.?\b|\bn_?з|\bп_?3\b", header_joined):
         mat_hdr += 2
-    if re.search(r"марка|обознач\w*\s+докум|опросн", header_joined):
+    if re.search(r"марка|\bобознач|опросн|наименован\w*\s+(?:и\s+техническ|оборудован|материал)", header_joined):
         mat_hdr += 3
     if re.search(r"код\s+продукц", header_joined):
         mat_hdr += 3
@@ -163,17 +177,17 @@ def classify_table(
     wrk_hdr = 0
     if re.search(r"наименован\w*\s+ра[бд]от|вид\w*\s+ра[бд]от", header_joined):
         wrk_hdr += 4
-    if re.search(r"ведомост\w*\s+об[ъь]?ем\w*\s+ра[бд]от", tb_norm):
+    if re.search(r"ведомост\w*\s+об[ъь]?ем\w*\s+(?:ра[бд]от|смр|строительно[\s-]+монтажных)|\bведомост\w*\s+строительно[\s-]+монтажных\s+ра[бд]от\b|\bведомост\w*\s+ра[бд]от\b", tb_norm):
         wrk_hdr += 5
-    if re.search(r"кол-?в?о|кол-?б?о", header_joined) and not re.search(r"марка|поставщ|масса", header_joined):
+    if re.search(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])", header_joined) and not re.search(r"марка|поставщ|масса", header_joined):
         wrk_hdr += 2
     if re.search(r"(?:ед|ed)\.?\s*[иu][з3]м|\bед\b", header_joined) and 4 <= n_cols <= 6:
         wrk_hdr += 2
 
     if mat_hdr >= 5 and mat_hdr > wrk_hdr:
-        return TableClassification("materials", f"mat_score={mat_hdr},wrk_score={wrk_hdr}", max(1, h_rows))
+        return TableClassification("materials", f"mat_score={mat_hdr},wrk_score={wrk_hdr}", h_rows)
     if wrk_hdr >= 5 and wrk_hdr > mat_hdr:
-        return TableClassification("works", f"wrk_score={wrk_hdr},mat_score={mat_hdr}", max(1, h_rows))
+        return TableClassification("works", f"wrk_score={wrk_hdr},mat_score={mat_hdr}", h_rows)
 
     # Continuation heuristic across pages when title block has only drawing code / sheet number
     if prev_kind in ("materials", "works") and prev_n_cols == n_cols and prev_widths_ratio:

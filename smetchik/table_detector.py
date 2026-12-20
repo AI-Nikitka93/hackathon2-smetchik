@@ -232,6 +232,8 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
       - left vertical margin stamp (Инв. № подл.)
       - bottom GOST title block (основная надпись / штамп)
     """
+    if bgr is None or np.asarray(bgr).size == 0:
+        return []
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
     h, w = gray.shape
     h_mask, v_mask = _extract_line_masks(gray)
@@ -244,95 +246,142 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
     if len(h_all) < 3:
         return []
 
-    # Candidate table top/bottom bounds: exclude outer page frame top/bottom if blank gap follows
-    cand_col_cuts: list[int] = []
-    best_band_score = -1.0
-    best_y_top = h_all[0]
+    def _overlaps_excluded(ya: int, yb: int, excluded: list[tuple[int, int]]) -> bool:
+        return any(ya < ey2 and yb > ey1 for ey1, ey2 in excluded)
 
-    for i in range(len(h_all) - 1):
-        y1, y2 = h_all[i], h_all[i + 1]
-        if y1 > h * 0.72:
-            break
-        if y2 - y1 < 22:
-            continue
-        v_band = v_mask[y1:y2, 0:w]
-        v_prof = np.sum(v_band > 0, axis=0) / float(max(1, y2 - y1))
-        xs = _cluster_positions(np.where(v_prof >= 0.55)[0], min_gap=10)
-        xs = [xs[0]] + [x for j, x in enumerate(xs[1:], 1) if x - xs[j - 1] >= 18] if xs else []
-        xs = _strip_outer_margin_cols(h_mask, xs, [y1, y2])
-        if len(xs) < 5 or len(xs) > 15:
-            continue
-        span_ratio = (xs[-1] - xs[0]) / float(w)
-        if span_ratio < 0.48:
-            continue
-        check_end_idx = min(len(h_all) - 1, i + 6)
-        consistent_rows = 0
-        for j in range(i, check_end_idx):
-            ok, mr = _band_matches_cols(v_mask, h_all[j], h_all[j + 1], xs, tol=16)
-            if ok and mr >= 0.70:
-                consistent_rows += 1
-        score = consistent_rows * 2.0 + span_ratio * 3.0 + (1.0 - y1 / float(h)) * 1.5
-        if score > best_band_score and consistent_rows >= 2:
-            best_band_score = score
-            cand_col_cuts = xs
-            best_y_top = y1
+    def _detect_single_table(
+        h_mask: np.ndarray,
+        v_mask: np.ndarray,
+        w: int,
+        h: int,
+        exclude_y_ranges: list[tuple[int, int]],
+    ) -> TableRegion | None:
+        # Candidate table top/bottom bounds: exclude outer page frame top/bottom if blank gap follows
+        cand_col_cuts: list[int] = []
+        best_band_score = -1.0
+        best_y_top = h_all[0]
 
-    if not cand_col_cuts:
-        return []
+        for i in range(len(h_all) - 1):
+            y1, y2 = h_all[i], h_all[i + 1]
+            if y1 > h * 0.72:
+                break
+            if y2 - y1 < 22:
+                continue
+            if _overlaps_excluded(y1, y2, exclude_y_ranges):
+                continue
+            v_band = v_mask[y1:y2, 0:w]
+            v_prof = np.sum(v_band > 0, axis=0) / float(max(1, y2 - y1))
+            xs = _cluster_positions(np.where(v_prof >= 0.55)[0], min_gap=10)
+            xs = [xs[0]] + [x for j, x in enumerate(xs[1:], 1) if x - xs[j - 1] >= 18] if xs else []
+            xs = _strip_outer_margin_cols(h_mask, xs, [y1, y2])
+            if len(xs) < 5 or len(xs) > 15:
+                continue
+            span_ratio = (xs[-1] - xs[0]) / float(w)
+            if span_ratio < 0.48:
+                continue
+            check_end_idx = min(len(h_all) - 1, i + 6)
+            consistent_rows = 0
+            for j in range(i, check_end_idx):
+                if _overlaps_excluded(h_all[j], h_all[j + 1], exclude_y_ranges):
+                    break
+                ok, mr = _band_matches_cols(v_mask, h_all[j], h_all[j + 1], xs, tol=16)
+                if ok and mr >= 0.70:
+                    consistent_rows += 1
+            score = consistent_rows * 2.0 + span_ratio * 3.0 + (1.0 - y1 / float(h)) * 1.5
+            if score > best_band_score and consistent_rows >= 2:
+                best_band_score = score
+                cand_col_cuts = xs
+                best_y_top = y1
 
-    # Refine canonical column cuts using the full consistent body region
-    x_left, x_right = cand_col_cuts[0], cand_col_cuts[-1]
-    row_lines = _find_row_cuts_cc(h_mask, x_left, x_right, 0, h, min_cov=0.50)
-    if len(row_lines) < 2:
-        row_lines = _find_row_cuts_cc(h_mask, x_left, x_right, 0, h, min_cov=0.38)
-    if len(row_lines) < 2:
-        return []
-    start_idx = min(range(len(row_lines)), key=lambda idx: abs(row_lines[idx] - best_y_top))
+        if not cand_col_cuts:
+            return None
 
-    # Walk UP in case the header top line had slightly lower coverage or tall A3 header
-    while start_idx > 0:
-        prev_y1, prev_y2 = row_lines[start_idx - 1], row_lines[start_idx]
-        if prev_y2 - prev_y1 > h * 0.16 or prev_y2 - prev_y1 < 18:
-            break
-        ok, mr = _band_matches_cols(v_mask, prev_y1, prev_y2, cand_col_cuts, tol=16)
-        if ok and mr >= 0.65:
-            start_idx -= 1
+        # Refine canonical column cuts using the full consistent body region
+        x_left, x_right = cand_col_cuts[0], cand_col_cuts[-1]
+        row_lines = _find_row_cuts_cc(h_mask, x_left, x_right, 0, h, min_cov=0.50)
+        if len(row_lines) < 2:
+            row_lines = _find_row_cuts_cc(h_mask, x_left, x_right, 0, h, min_cov=0.38)
+        if len(row_lines) < 2:
+            return None
+        start_idx = min(range(len(row_lines)), key=lambda idx: abs(row_lines[idx] - best_y_top))
+
+        # Walk UP in case the header top line had slightly lower coverage or tall A3 header
+        while start_idx > 0:
+            prev_y1, prev_y2 = row_lines[start_idx - 1], row_lines[start_idx]
+            if prev_y2 - prev_y1 > h * 0.16 or prev_y2 - prev_y1 < 18:
+                break
+            if _overlaps_excluded(prev_y1, prev_y2, exclude_y_ranges):
+                break
+            ok, mr = _band_matches_cols(v_mask, prev_y1, prev_y2, cand_col_cuts, tol=16)
+            if ok and mr >= 0.65:
+                start_idx -= 1
+            else:
+                break
+
+        # Walk DOWN as long as rows match canonical column cuts (stopping right before GOST штамп!)
+        end_idx = start_idx + 1
+        while end_idx < len(row_lines):
+            ry1, ry2 = row_lines[end_idx - 1], row_lines[end_idx]
+            if ry2 - ry1 > h * 0.45:
+                break
+            if _overlaps_excluded(ry1, ry2, exclude_y_ranges):
+                break
+            ok, mr = _band_matches_cols(v_mask, ry1, ry2, cand_col_cuts, tol=16)
+            if not ok:
+                break
+            end_idx += 1
+
+        final_rows = row_lines[start_idx:end_idx]
+        if len(final_rows) < 3:
+            return None
+
+        y_top, y_bot = final_rows[0], final_rows[-1]
+        refined_cols = _find_table_col_cuts_in_band(
+            v_mask, y_top, y_bot, max(0, x_left - 15), min(w, x_right + 15), min_cov=0.55
+        )
+        if len(refined_cols) >= len(cand_col_cuts) - 1 and len(refined_cols) <= len(cand_col_cuts) + 1:
+            col_cuts = refined_cols if len(refined_cols) == len(cand_col_cuts) else cand_col_cuts
         else:
-            break
+            col_cuts = cand_col_cuts
 
-    # Walk DOWN as long as rows match canonical column cuts (stopping right before GOST штамп!)
-    end_idx = start_idx + 1
-    while end_idx < len(row_lines):
-        ry1, ry2 = row_lines[end_idx - 1], row_lines[end_idx]
-        if ry2 - ry1 > h * 0.25:
-            break
-        ok, mr = _band_matches_cols(v_mask, ry1, ry2, cand_col_cuts, tol=16)
-        if not ok:
-            break
-        end_idx += 1
+        col_cuts = _strip_outer_margin_cols(h_mask, col_cuts, final_rows)
 
-    final_rows = row_lines[start_idx:end_idx]
-    if len(final_rows) < 3:
-        return []
-
-    y_top, y_bot = final_rows[0], final_rows[-1]
-    refined_cols = _find_table_col_cuts_in_band(v_mask, y_top, y_bot, max(0, x_left - 15), min(w, x_right + 15), min_cov=0.55)
-    if len(refined_cols) >= len(cand_col_cuts) - 1 and len(refined_cols) <= len(cand_col_cuts) + 1:
-        col_cuts = refined_cols if len(refined_cols) == len(cand_col_cuts) else cand_col_cuts
-    else:
-        col_cuts = cand_col_cuts
-
-    col_cuts = _strip_outer_margin_cols(h_mask, col_cuts, final_rows)
-
-    return [
-        TableRegion(
+        return TableRegion(
             bbox=(col_cuts[0], y_top, col_cuts[-1], y_bot),
             col_cuts=col_cuts,
             row_cuts=final_rows,
             page_width=w,
             page_height=h,
         )
-    ]
+
+    tables: list[TableRegion] = []
+    exclude_y_ranges: list[tuple[int, int]] = []
+    for _ in range(3):
+        found = _detect_single_table(h_mask, v_mask, w, h, exclude_y_ranges)
+        if found is None:
+            break
+        tables.append(found)
+        exclude_y_ranges.append((found.bbox[1], found.bbox[3]))
+
+    tables.sort(key=lambda t: t.bbox[1])
+    return tables
+
+
+def extract_table_caption_text(bgr: np.ndarray, table: TableRegion, ocr_fn) -> str:
+    """Extract caption text directly above a detected table bbox."""
+    h, w = bgr.shape[:2]
+    y1_t, x1_t, x2_t = table.bbox[1], table.bbox[0], table.bbox[2]
+    cy1 = max(0, y1_t - max(90, int(h * 0.08)))
+    cy2 = y1_t
+    cx1 = max(0, x1_t - 40)
+    cx2 = min(w, x2_t + 40)
+    if cy2 - cy1 < 12 or cx2 <= cx1:
+        return ""
+    crop = bgr[cy1:cy2, cx1:cx2]
+    if crop.size == 0:
+        return ""
+    boxes = ocr_fn(crop)
+    return " ".join(b.text for b in boxes)
 
 
 def extract_title_block_text(bgr: np.ndarray, ocr_fn) -> str:

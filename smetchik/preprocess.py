@@ -59,7 +59,8 @@ def _score_upright_candidate(
     """
     h, w = img.shape[:2]
     # Pick up to 24 wide horizontal text boxes distributed across the page
-    cand_boxes = [b for b in boxes if (b[2] - b[0]) > 1.3 * (b[3] - b[1]) and (b[3] - b[1]) >= 12]
+    min_h = max(6, int(min(h, w) * 0.005))
+    cand_boxes = [b for b in boxes if (b[2] - b[0]) > 1.3 * (b[3] - b[1]) and (b[3] - b[1]) >= min_h]
     cand_boxes.sort(key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
     selected = cand_boxes[:24]
     if not selected:

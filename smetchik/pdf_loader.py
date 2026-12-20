@@ -20,8 +20,9 @@ def load_pdf_pages(pdf_path: str | Path, render_dpi: int = 250) -> list[LoadedPa
     """Load each PDF page as a BGR numpy array.
 
     If a page consists of a single full-page embedded raster image with zero
-    PDF rotation, extract the native image bytes losslessly to avoid resampling
-    artifacts. Otherwise render the page via PyMuPDF at ``render_dpi``.
+    PDF rotation and no vector drawings or annotations, extract the native image
+    bytes losslessly to avoid resampling artifacts. Otherwise render the page
+    via PyMuPDF at ``render_dpi``.
     """
     path = Path(pdf_path)
     if not path.exists():
@@ -33,7 +34,7 @@ def load_pdf_pages(pdf_path: str | Path, render_dpi: int = 250) -> list[LoadedPa
         for idx, page in enumerate(doc):
             pnum = idx + 1
             extracted = None
-            if page.rotation == 0:
+            if page.rotation == 0 and not page.get_drawings() and not list(page.annots() or []):
                 imgs = page.get_images(full=True)
                 if len(imgs) == 1:
                     xref = imgs[0][0]
