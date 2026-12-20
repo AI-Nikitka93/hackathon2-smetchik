@@ -1,0 +1,767 @@
+"""General GOST/SPDS parsing for Specification (materials) and Bill of Quantities (works)."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .classifier import is_column_number_row, is_title_block_row
+
+
+@dataclass
+class TableCell:
+    text: str
+    score: float
+    alignment: dict[str, float]
+
+
+@dataclass
+class ParsedRow:
+    cells: list[TableCell]
+
+
+# ---------------------------------------------------------------------------
+# Number & unit normalization
+# ---------------------------------------------------------------------------
+
+_UNIT_LATIN_TO_CYR = str.maketrans({
+    "m": "м", "M": "м",
+    "k": "к", "K": "к",
+    "a": "а", "A": "а",
+    "b": "в", "B": "в",
+    "c": "с", "C": "с",
+    "e": "е", "E": "е",
+    "o": "о", "O": "о",
+    "p": "р", "P": "р",
+    "t": "т", "T": "т",
+    "x": "х", "X": "х",
+    "y": "у", "Y": "у",
+})
+
+# Common OCR confusions restricted strictly to short unit cells
+_UNIT_EXACT_MAP = {
+    "шт": "шт",
+    "шm": "шт",
+    "wm": "шт",
+    "um": "шт",
+    "щт": "шт",
+    "шт.": "шт",
+    "м": "м",
+    "пм": "п.м",
+    "п.м": "п.м",
+    "м2": "м2",
+    "м²": "м2",
+    "м^2": "м2",
+    "квм": "м2",
+    "кв.м": "м2",
+    "м3": "м3",
+    "м³": "м3",
+    "м^3": "м3",
+    "кубм": "м3",
+    "куб.м": "м3",
+    "мв": "м3",
+    "мз": "м3",
+    "км": "км",
+    "кг": "кг",
+    "к2": "кг",
+    "т": "т",
+    "компл": "компл",
+    "кмкаб": "км.каб",
+    "км.каб": "км.каб",
+    "км.каб.": "км.каб",
+    "км.кабь": "км.каб",
+    "км.каδ": "км.каб",
+    "км.ка6": "км.каб",
+    "км.ккаб": "км.каб",
+    "кмтр": "км.тр",
+    "км.тр": "км.тр",
+    "км.шр": "км.тр",
+    "км.мр": "км.тр",
+    "км.тр.": "км.тр",
+    "кмленты": "км.ленты",
+    "км.ленты": "км.ленты",
+    "участок": "участок",
+    "уч": "уч",
+    "стр.дл": "стр.дл",
+    "стр.дл.": "стр.дл",
+    "cmp.дл": "стр.дл",
+    "cmp.ал": "стр.дл",
+    "стр.ал": "стр.дл",
+}
+
+# Canonical Russian unit prefixes are kept inside _UNIT_EXACT_PREFIXES / is_valid_unit()
+
+
+def normalize_unit(raw: str) -> str:
+    """Canonicalize Russian engineering measurement units."""
+    if not raw:
+        return ""
+    s = raw.strip()
+    # Replace unicode superscripts & delta/lookalikes
+    s = s.replace("²", "2").replace("³", "3").replace("⁰", "0").replace("¹", "1")
+    s = s.replace("δ", "б").replace("Δ", "А").replace("β", "в").replace("α", "а")
+    s = re.sub(r"\s+", "", s)
+    s = re.sub(r"[^A-Za-zА-Яа-яЁё0-9./²³^]+", "", s)
+    s = s.rstrip(".")
+    low = s.lower()
+    if low in _UNIT_EXACT_MAP:
+        return _UNIT_EXACT_MAP[low]
+
+    # Translate Latin lookalikes to Cyrillic for Russian unit matching
+    cyr = low.translate(_UNIT_LATIN_TO_CYR)
+    cyr = cyr.replace("..", ".")
+    if cyr in _UNIT_EXACT_MAP:
+        return _UNIT_EXACT_MAP[cyr]
+
+    # Handle OCR variants like "км.каб" / "км.тр" with trailing/middle noise
+    if re.fullmatch(r"[кk][мm]\.?[кk]+[аa][бвδ6b]", low):
+        return "км.каб"
+    if re.fullmatch(r"[кk][мm]\.?[тшмmn][рp]", low):
+        return "км.тр"
+    if re.fullmatch(r"[кk][мm]\.?л[еe]нт[ыи]", low):
+        return "км.ленты"
+    if re.fullmatch(r"[cс][тm][рp]\.?[дa][лn]", low):
+        return "стр.дл"
+    if re.fullmatch(r"[уy]ч[аa][сc][тm][оo][кk]", low):
+        return "участок"
+    if re.fullmatch(r"[шuwщ][тm]", low):
+        return "шт"
+    if re.fullmatch(r"[кk][г2g]", low):
+        return "кг"
+    if re.fullmatch(r"[мm][2²]+", low):
+        return "м2"
+    if re.fullmatch(r"[мm][3³вз]+", low):
+        return "м3"
+
+    # Keep compound units like "100м" or "км.каб"
+    if re.fullmatch(r"\d+\s*м", cyr):
+        return cyr.replace(" ", "")
+    return cyr
+
+
+_UNIT_EXACT_PREFIXES = (
+    "шт", "м", "м2", "м3", "км", "кг", "т", "г", "л", "п.м", "компл", "участок", "стр.дл", "уч",
+    "пар", "ед", "уп", "бухт", "рул", "лист", "изд",
+)
+
+
+def is_valid_unit(u: str) -> bool:
+    if not u:
+        return False
+    low = u.lower().rstrip(".")
+    if low in _UNIT_EXACT_MAP or low in _UNIT_EXACT_PREFIXES:
+        return True
+    if any(low.startswith(p + ".") for p in ("км", "п", "стр", "шт", "уч", "компл", "изд", "ед", "уп")):
+        return len(low) <= 16
+    if re.fullmatch(r"\d+м[23]?", low):
+        return True
+    return False
+
+
+def _clean_number_str(s: str) -> str:
+    s = s.strip()
+    s = s.replace("\u00a0", "").replace(" ", "")
+    s = s.replace("−", "-").replace("–", "-").replace("—", "-")
+    # Common OCR digit confusions ONLY inside numeric cells
+    s = s.replace("О", "0").replace("о", "0").replace("O", "0").replace("o", "0")
+    s = s.replace("з", "3").replace("З", "3")
+    s = s.replace("l", "1").replace("I", "1")
+    return s
+
+
+def parse_qty(raw: str) -> int | float | None:
+    """Parse a single quantity string. Returns None for blanks, dashes, or <= 0."""
+    if not raw:
+        return None
+    s = _clean_number_str(raw)
+    if not s or re.fullmatch(r"-+", s):
+        return None
+    # Strip trailing unit noise accidentally attached to number
+    s = s.replace(",", ".")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    if val <= 0:
+        return None
+    if abs(val - round(val)) < 1e-9:
+        return int(round(val))
+    return val
+
+
+def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | float]]:
+    """Expand slash-paired units/quantities such as ('шт./м²', '4/1') or ('м³', '-/1,5')."""
+    u_str = (raw_unit or "").strip()
+    q_str = (raw_qty or "").strip()
+    if not u_str and not q_str:
+        return []
+
+    u_parts = [p.strip() for p in u_str.split("/") if p.strip()]
+    q_parts = [p.strip() for p in q_str.replace("−", "-").replace("–", "-").replace("—", "-").split("/")]
+    # Drop completely empty parts caused by stray leading/trailing spaces only if no slash
+    if "/" in q_str:
+        q_parts = [p.strip() for p in q_parts]
+    else:
+        q_parts = [q_str]
+
+    pairs: list[tuple[str, int | float]] = []
+
+    if len(u_parts) == len(q_parts) and len(u_parts) > 1:
+        for up, qp in zip(u_parts, q_parts):
+            nu = normalize_unit(up)
+            nq = parse_qty(qp)
+            if nu and nq is not None:
+                pairs.append((nu, nq))
+        return pairs
+
+    if len(q_parts) > 1 and len(u_parts) == 1:
+        nu = normalize_unit(u_parts[0])
+        if nu:
+            for qp in q_parts:
+                nq = parse_qty(qp)
+                if nq is not None:
+                    pairs.append((nu, nq))
+        return pairs
+
+    # Single value fallback (also handle unit accidentally containing slash when qty has 1 value)
+    nu = normalize_unit(u_parts[0]) if u_parts else ""
+    nq = parse_qty(q_parts[0]) if q_parts else None
+    if nu and nq is not None:
+        return [(nu, nq)]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Text normalization helpers
+# ---------------------------------------------------------------------------
+
+def _clean_text(s: str) -> str:
+    s = re.sub(r"\s+", " ", (s or "").strip())
+    s = s.replace("“", '"').replace("”", '"').replace("„", '"')
+    # Fix OCR 'δ' -> 'б' in Cyrillic words (never affect pure Latin)
+    s = re.sub(r"(?<=[А-Яа-яЁё])δ", "б", s)
+    s = re.sub(r"δ(?=[А-Яа-яЁё])", "б", s)
+    return s.strip()
+
+
+_MIXED_LAT_TO_CYR = str.maketrans({
+    "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "K": "К",
+    "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х", "Y": "У",
+    "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у",
+})
+
+_UNIQUELY_LATIN = set("DFGIJLNQRSUVWZdfgijlnqrsuvwz")
+_LAT_HOMOGLYPHS_ONLY = set("ABCEHKMOPTXYaceopxy")
+_CYR_SKELETON_MAP = str.maketrans({
+    "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "К": "K",
+    "М": "M", "О": "O", "Р": "P", "Т": "T", "Х": "X", "У": "Y",
+    "а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "х": "x", "у": "y",
+})
+
+
+def _unify_mixed_cyr_token(match: re.Match[str]) -> str:
+    tok = match.group(0)
+    # Only convert Latin homoglyphs inside hyphen/digit-bridged tokens that already
+    # contain >=1 Cyrillic letter and zero uniquely Latin letters (safe for IP65/LC/SDR).
+    if any("\u0400" <= ch <= "\u04ff" for ch in tok) and not any(ch in _UNIQUELY_LATIN for ch in tok):
+        return tok.translate(_MIXED_LAT_TO_CYR)
+    return tok
+
+
+def _normalize_mark(s: str) -> str:
+    s = re.sub(r"\s+", " ", (s or "").strip())
+    if not s or not any(ch.isalnum() for ch in s):
+        return ""
+    # Normalize common italic OCR substitutions in engineering marks
+    s = s.replace("Φ", "ф").replace("Ø", "ф").replace("ø", "ф")
+    s = re.sub(r"\$(?=\d)", "ф", s)
+    s = re.sub(r"\bTY(?=\s+(?:BY|РБ|РФ|\d))", "ТУ", s)
+    s = re.sub(r"[A-Za-zА-Яа-яЁё0-9\-]+", _unify_mixed_cyr_token, s)
+    # Digit '3' flanked on both sides by uppercase Cyrillic letters is OCR confusion for 'З'
+    s = re.sub(r"(?<=[А-ЯЁ])3(?=[А-ЯЁ])", "З", s)
+    return s.strip()
+
+
+def resolve_document_mark_consensus(
+    materials: list[dict[str, Any]],
+    works: list[dict[str, Any]],
+) -> None:
+    """Resolve ambiguous all-homoglyph Latin mark tokens using UTS #39 skeletons from the same PDF.
+
+    Only acts on uppercase tokens composed 100% of visual Latin/Cyrillic homoglyphs (len >= 3)
+    whose exact visual skeleton already appears in Cyrillic elsewhere in the same document.
+    Genuine Latin tokens (DF, IP65, DU-200, UV/LED, BY) are never modified.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    corpus_texts: list[str] = []
+    for w in works:
+        corpus_texts.append(w.get("name", ""))
+    for m in materials:
+        corpus_texts.append(m.get("name", ""))
+        corpus_texts.append(m.get("mark", ""))
+
+    for text in corpus_texts:
+        for tok in re.findall(r"[A-Za-zА-Яа-яЁё]{3,}", text or ""):
+            if not tok.isupper():
+                continue
+            if any("\u0400" <= ch <= "\u04ff" for ch in tok) and not any(ch in _UNIQUELY_LATIN for ch in tok):
+                canon_cyr = tok.translate(_MIXED_LAT_TO_CYR)
+                skel = canon_cyr.translate(_CYR_SKELETON_MAP).upper()
+                bucket = counts.setdefault(skel, {})
+                bucket[canon_cyr] = bucket.get(canon_cyr, 0) + 1
+
+    consensus = {
+        skel: max(b.items(), key=lambda kv: kv[1])[0]
+        for skel, b in counts.items()
+    }
+    if not consensus:
+        return
+
+    def _replace_tok(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if len(tok) < 3 or not tok.isupper() or not all(ch in _LAT_HOMOGLYPHS_ONLY for ch in tok):
+            return tok
+        return consensus.get(tok, tok)
+
+    for m in materials:
+        mark = m.get("mark", "")
+        if mark:
+            m["mark"] = re.sub(r"\b[A-Z]{3,}\b", _replace_tok, mark)
+
+
+def _is_dash_prefixed(text: str) -> tuple[bool, str]:
+    t = text.strip()
+    m = re.match(r"^[-–—−]\s*(.+)$", t)
+    if m:
+        return True, m.group(1).strip()
+    return False, t
+
+
+def _is_centered(alignment: dict[str, float]) -> bool:
+    if not alignment or alignment.get("has_ink", 0.0) < 0.5:
+        return False
+    lg = alignment.get("left_gap", 0.0)
+    rg = alignment.get("right_gap", 0.0)
+    co = alignment.get("center_offset", 1.0)
+    return lg > 0.12 and rg > 0.12 and co < 0.12
+
+
+def _uppercase_ratio(text: str) -> float:
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return 0.0
+    upper = sum(1 for c in letters if c.isupper())
+    return upper / float(len(letters))
+
+
+def _is_required_materials_header(text: str) -> bool:
+    low = text.lower().replace("ё", "е")
+    return bool(
+        re.search(r"потребн\w*\s+кол", low)
+        or re.search(r"потребност\w*\s+в\s+материал", low)
+        or re.search(r"расход\s+материал", low)
+    )
+
+
+def _is_section_heading_materials(name: str, pos: str, alignment: dict[str, float]) -> bool:
+    """Detect GOST Specification section headings like 'ОБЩАЯ ЧАСТЬ', '1. ОБОРУДОВАНИЕ'."""
+    if not name:
+        return False
+    # If pos is dotted item number like '1.1', '5.2', it's an item, never a section heading
+    if re.fullmatch(r"\d+\.\d+(?:\.\d+)*", pos.strip()):
+        return False
+    # Leading X.Y inside name means item row
+    if re.match(r"^\d+\.\d+\s+", name.strip()):
+        return False
+    up_ratio = _uppercase_ratio(name)
+    letters = sum(1 for c in name if c.isalpha())
+    if letters >= 4 and up_ratio >= 0.78:
+        return True
+    # Pattern like "1. ОБОРУДОВАНИЕ" or "2. МАТЕРИАЛЫ"
+    if re.match(r"^\d+\.?\s+[А-ЯЁ\s\-]{4,}$", name.strip()):
+        return True
+    return False
+
+
+def _extract_leading_pos(name: str) -> tuple[str, str]:
+    """Split leading '1.1 Name...' into ('1.1', 'Name...') when CAD puts pos in name col."""
+    m = re.match(r"^(\d+\.\d+(?:\.\d+)*)\s+(.+)$", name.strip())
+    if m:
+        return m.group(1), m.group(2).strip()
+    return "", name.strip()
+
+
+def _is_pos_like(s: str) -> bool:
+    t = s.strip().rstrip(".")
+    if not t:
+        return False
+    return bool(re.fullmatch(r"\d+(?:\.\d+)*", t))
+
+
+# ---------------------------------------------------------------------------
+# Dynamic column role mapping
+# ---------------------------------------------------------------------------
+
+def map_materials_columns(header_rows: list[list[str]], n_cols: int) -> dict[str, int]:
+    """Map column indices for GOST Specification table (Поз, Наименование, Марка, Ед, Кол)."""
+    combined = [""] * n_cols
+    for r in header_rows:
+        for c in range(min(n_cols, len(r))):
+            combined[c] += " " + r[c].lower().replace("ё", "е")
+
+    roles: dict[str, int] = {}
+    for c, txt in enumerate(combined):
+        t = txt.strip()
+        if "pos" not in roles and re.search(r"\bпоз|п_?з|\bп_?3\b", t):
+            roles["pos"] = c
+        elif "name" not in roles and re.search(r"наименов|характер", t):
+            roles["name"] = c
+        elif "mark" not in roles and re.search(r"марк|тип,|обознач|документ|опросн", t):
+            roles["mark"] = c
+        elif "unit" not in roles and re.search(r"един|ед\.?\s*[иu][з3]м|\bизме|\bu3me|\bед\b", t):
+            roles["unit"] = c
+        elif "qty" not in roles and re.search(r"колич|кол-?в?о|кол-?б?о|честв|коли-", t):
+            roles["qty"] = c
+
+    # Standard GOST 21.110 Form 1 fallback (9 columns: 0=pos,1=name,2=mark,3=code,4=supp,5=unit,6=qty,7=mass,8=note)
+    if n_cols == 9:
+        roles.setdefault("pos", 0)
+        roles.setdefault("name", 1)
+        roles.setdefault("mark", 2)
+        roles.setdefault("unit", 5)
+        roles.setdefault("qty", 6)
+    elif n_cols == 8:
+        roles.setdefault("pos", 0)
+        roles.setdefault("name", 1)
+        roles.setdefault("mark", 2)
+        roles.setdefault("unit", 5)
+        roles.setdefault("qty", 6)
+    elif n_cols >= 5:
+        roles.setdefault("pos", 0)
+        roles.setdefault("name", 1)
+        roles.setdefault("mark", 2)
+        roles.setdefault("unit", min(n_cols - 2, 3))
+        roles.setdefault("qty", min(n_cols - 1, 4))
+    return roles
+
+
+def map_works_columns(header_rows: list[list[str]], n_cols: int) -> dict[str, int]:
+    """Map column indices for Bill of Quantities table (№, Наименование работ, Ед. изм., Кол-во)."""
+    combined = [""] * n_cols
+    for r in header_rows:
+        for c in range(min(n_cols, len(r))):
+            combined[c] += " " + r[c].lower().replace("ё", "е")
+
+    roles: dict[str, int] = {}
+    for c, txt in enumerate(combined):
+        t = txt.strip()
+        if "num" not in roles and re.search(r"№|п\.?п|п/п|n/n|n\.n|non|\bnn\b", t):
+            roles["num"] = c
+        elif "name" not in roles and re.search(r"наименов|вид\w*\s+ра[бд]от|описан", t):
+            roles["name"] = c
+        elif "unit" not in roles and re.search(r"\b(?:ед|ed)\.?\s*|изм|u3m", t):
+            roles["unit"] = c
+        elif "qty" not in roles and re.search(r"кол-?в?о|кол-?б?о|об[ъь]?ем|колич", t):
+            roles["qty"] = c
+
+    if n_cols >= 4:
+        roles.setdefault("num", 0)
+        roles.setdefault("name", 1)
+        roles.setdefault("unit", 2)
+        roles.setdefault("qty", 3)
+    return roles
+
+
+# ---------------------------------------------------------------------------
+# Specification (materials) parser
+# ---------------------------------------------------------------------------
+
+def parse_materials_table(
+    rows: list[ParsedRow],
+    page_num: int,
+    col_roles: dict[str, int],
+    header_rows: int,
+    carry_over_item: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Parse Specification rows into materials list with page provenance."""
+    i_pos = col_roles.get("pos", 0)
+    i_name = col_roles.get("name", 1)
+    i_mark = col_roles.get("mark", 2)
+    i_unit = col_roles.get("unit", 5)
+    i_qty = col_roles.get("qty", 6)
+
+    def _cell(row: ParsedRow, idx: int) -> TableCell:
+        if 0 <= idx < len(row.cells):
+            return row.cells[idx]
+        return TableCell("", 0.0, {"has_ink": 0.0, "left_gap": 1.0, "right_gap": 1.0, "center_offset": 0.0})
+
+    items: list[dict[str, Any]] = []
+    if carry_over_item is not None:
+        items.append(carry_over_item)
+    last_item: dict[str, Any] | None = carry_over_item
+
+    for r_idx, row in enumerate(rows):
+        if r_idx < header_rows:
+            continue
+        texts = [c.text for c in row.cells]
+        if is_title_block_row(texts):
+            break
+        if is_column_number_row(texts):
+            continue
+
+        c_pos = _cell(row, i_pos)
+        c_name = _cell(row, i_name)
+        c_mark = _cell(row, i_mark)
+        c_unit = _cell(row, i_unit)
+        c_qty = _cell(row, i_qty)
+
+        raw_pos = _clean_text(c_pos.text)
+        raw_name = _clean_text(c_name.text)
+        raw_mark = _normalize_mark(c_mark.text)
+        raw_unit = c_unit.text.strip()
+        raw_qty = c_qty.text.strip()
+
+        if not any((raw_pos, raw_name, raw_mark, raw_unit, raw_qty)):
+            continue
+
+        # Exclude GOST section headings (even if stray duplicate unit/qty appears on the row)
+        if _is_section_heading_materials(raw_name, raw_pos, c_name.alignment):
+            last_item = None
+            continue
+
+        # Extract leading X.Y position if CAD placed it inside the Наименование column
+        pos = raw_pos
+        name = raw_name
+        if not pos or not _is_pos_like(pos):
+            lead_pos, rest_name = _extract_leading_pos(name)
+            if lead_pos:
+                pos = lead_pos
+                name = rest_name
+        elif _is_pos_like(pos):
+            # Also strip duplicate leading pos from name if present
+            lead_pos, rest_name = _extract_leading_pos(name)
+            if lead_pos == pos:
+                name = rest_name
+
+        norm_u = normalize_unit(raw_unit)
+        valid_u = is_valid_unit(norm_u)
+        qty_val = parse_qty(raw_qty)
+
+        has_pos = _is_pos_like(pos)
+
+        # Case 1: New numbered item row
+        if has_pos:
+            item = {
+                "page": page_num,
+                "pos": pos.strip().rstrip("."),
+                "name": name,
+                "mark": raw_mark,
+                "unit": norm_u if valid_u else "",
+                "qty": qty_val,
+            }
+            items.append(item)
+            last_item = item
+            continue
+
+        # Case 2: Unnumbered continuation row (NO pos, NO valid unit)
+        # Always merge into previous active item; ignore any stray duplicate qty!
+        if not valid_u:
+            if last_item is not None:
+                if name:
+                    last_item["name"] = f"{last_item['name']} {name}".strip()
+                if raw_mark:
+                    # Prefer keeping the primary mark first, append TU/standard info
+                    last_item["mark"] = f"{last_item['mark']} {raw_mark}".strip() if last_item["mark"] else raw_mark
+            continue
+
+        # Case 3: Unnumbered row WITH valid unit & qty
+        # If preceding item is still pending (no qty yet), attach unit/qty & merge text
+        if last_item is not None and (last_item.get("qty") is None or not last_item.get("unit")):
+            if name:
+                last_item["name"] = f"{last_item['name']} {name}".strip()
+            if raw_mark:
+                last_item["mark"] = f"{last_item['mark']} {raw_mark}".strip() if last_item["mark"] else raw_mark
+            last_item["unit"] = norm_u
+            last_item["qty"] = qty_val
+            continue
+
+        # Otherwise emit as an unnumbered material item if it has a valid name & qty
+        if name and qty_val is not None:
+            item = {
+                "page": page_num,
+                "pos": "",
+                "name": name,
+                "mark": raw_mark,
+                "unit": norm_u,
+                "qty": qty_val,
+            }
+            items.append(item)
+            last_item = item
+
+    # Finalize: keep only items with positive qty and non-empty name.
+    # Return the trailing item so cross-page continuations can append to it
+    # (and caller replaces previous page's final item if updated).
+    out: list[dict[str, Any]] = []
+    for it in items:
+        if it.get("name") and it.get("unit") and it.get("qty") is not None and it["qty"] > 0:
+            out.append({
+                "page": it["page"],
+                "pos": it["pos"],
+                "name": _clean_text(it["name"]),
+                "mark": _normalize_mark(it["mark"]),
+                "unit": it["unit"],
+                "qty": it["qty"],
+            })
+    return out, last_item
+
+
+# ---------------------------------------------------------------------------
+# Bill of Quantities (works) parser
+# ---------------------------------------------------------------------------
+
+def parse_works_table(
+    rows: list[ParsedRow],
+    page_num: int,
+    col_roles: dict[str, int],
+    header_rows: int,
+    parent_work: str | None = None,
+    in_required_materials: bool = False,
+    carry_over_works: list[dict[str, Any]] | None = None,
+    pending_parent_no_qty: bool = False,
+) -> tuple[list[dict[str, Any]], str | None, bool, list[dict[str, Any]], bool]:
+    """Parse ВОР rows into works list, handling sub-items, dual values, and 'Потребное кол-во'."""
+    i_num = col_roles.get("num", 0)
+    i_name = col_roles.get("name", 1)
+    i_unit = col_roles.get("unit", 2)
+    i_qty = col_roles.get("qty", 3)
+
+    def _cell(row: ParsedRow, idx: int) -> TableCell:
+        if 0 <= idx < len(row.cells):
+            return row.cells[idx]
+        return TableCell("", 0.0, {"has_ink": 0.0, "left_gap": 1.0, "right_gap": 1.0, "center_offset": 0.0})
+
+    works: list[dict[str, Any]] = []
+    last_emitted_refs: list[dict[str, Any]] = list(carry_over_works) if carry_over_works else []
+
+    for r_idx, row in enumerate(rows):
+        if r_idx < header_rows:
+            continue
+        texts = [c.text for c in row.cells]
+        if is_title_block_row(texts):
+            break
+        if is_column_number_row(texts):
+            continue
+
+        c_num = _cell(row, i_num)
+        c_name = _cell(row, i_name)
+        c_unit = _cell(row, i_unit)
+        c_qty = _cell(row, i_qty)
+
+        raw_num = _clean_text(c_num.text).rstrip(".")
+        raw_name = _clean_text(c_name.text)
+        raw_unit = c_unit.text.strip()
+        raw_qty = c_qty.text.strip()
+
+        if not any((raw_num, raw_name, raw_unit, raw_qty)):
+            continue
+
+        num_is_valid = bool(re.fullmatch(r"\d+(?:\.\d+)*", raw_num))
+        is_dash, dash_body = _is_dash_prefixed(raw_name)
+        pairs = expand_dual_values(raw_unit, raw_qty)
+        is_centered = _is_centered(c_name.alignment)
+
+        # Enter "Потребное количество" materials block
+        if _is_required_materials_header(raw_name):
+            in_required_materials = True
+            parent_work = None
+            last_emitted_refs = []
+            pending_parent_no_qty = False
+            continue
+
+        # Exit "Потребное количество" on new numbered item OR centered section header
+        if in_required_materials:
+            if num_is_valid:
+                in_required_materials = False
+            elif (
+                not is_dash
+                and not pairs
+                and not raw_unit
+                and not raw_qty
+                and is_centered
+                and len(re.findall(r"[А-Яа-яЁёA-Za-z]", raw_name)) >= 3
+            ):
+                in_required_materials = False
+                parent_work = None
+                last_emitted_refs = []
+                pending_parent_no_qty = False
+                continue
+            else:
+                continue
+
+        # Stray single-digit junk row (e.g. '0')
+        if not num_is_valid and not pairs and re.fullmatch(r"[\d.,\-–—]+", raw_name):
+            continue
+
+        # Centered section header (no number, no qty, not dash-prefixed)
+        if not num_is_valid and not is_dash and not pairs and not raw_unit and not raw_qty and is_centered:
+            parent_work = None
+            last_emitted_refs = []
+            pending_parent_no_qty = False
+            continue
+
+        # Case 1: Dash-prefixed sub-item
+        if is_dash and not num_is_valid:
+            sub_name = _clean_text(dash_body)
+            if parent_work:
+                full_name = f"{parent_work} {sub_name}".strip()
+            else:
+                full_name = sub_name
+            if pairs:
+                last_emitted_refs = []
+                for unit, qty in pairs:
+                    obj = {"page": page_num, "name": full_name, "unit": unit, "qty": qty}
+                    works.append(obj)
+                    last_emitted_refs.append(obj)
+                pending_parent_no_qty = False
+            continue
+
+        # Case 2: Numbered work item row
+        if num_is_valid:
+            clean_parent = raw_name.rstrip(":").strip()
+            parent_work = clean_parent if clean_parent else None
+            last_emitted_refs = []
+            if pairs:
+                for unit, qty in pairs:
+                    obj = {"page": page_num, "name": clean_parent, "unit": unit, "qty": qty}
+                    works.append(obj)
+                    last_emitted_refs.append(obj)
+                pending_parent_no_qty = False
+            else:
+                pending_parent_no_qty = True
+            continue
+
+        # Case 3: Unnumbered non-dash row WITH qty/unit -> standalone work item (or continuation with qty)
+        if pairs:
+            if pending_parent_no_qty and parent_work:
+                full_name = f"{parent_work} {raw_name}".strip() if raw_name else parent_work
+                pending_parent_no_qty = False
+            else:
+                full_name = raw_name
+                if raw_name:
+                    parent_work = raw_name.rstrip(":").strip()
+            last_emitted_refs = []
+            for unit, qty in pairs:
+                obj = {"page": page_num, "name": full_name, "unit": unit, "qty": qty}
+                works.append(obj)
+                last_emitted_refs.append(obj)
+            continue
+
+        # Case 4: Unnumbered, non-dash, no qty -> wrapped continuation line!
+        if raw_name:
+            if last_emitted_refs:
+                for obj in last_emitted_refs:
+                    obj["name"] = _clean_text(f"{obj['name']} {raw_name}")
+            elif pending_parent_no_qty and parent_work:
+                parent_work = _clean_text(f"{parent_work} {raw_name}").rstrip(":").strip()
+
+    return works, parent_work, in_required_materials, last_emitted_refs, pending_parent_no_qty
