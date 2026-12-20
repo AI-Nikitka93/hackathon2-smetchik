@@ -234,7 +234,12 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
     """
     if bgr is None or np.asarray(bgr).size == 0:
         return []
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    if bgr.ndim == 3 and bgr.shape[2] == 4:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGRA2GRAY)
+    elif bgr.ndim == 3:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = bgr
     h, w = gray.shape
     h_mask, v_mask = _extract_line_masks(gray)
 

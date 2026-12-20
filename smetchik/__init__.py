@@ -1,3 +1,4 @@
 """Offline deterministic PDF estimator for Russian/Belarusian GOST/SPDS documentation."""
 
-__all__ = ["run_pipeline"]
+__version__ = "1.0.0"
+__all__ = ["__version__", "run_pipeline"]

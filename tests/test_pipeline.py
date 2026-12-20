@@ -664,3 +664,123 @@ def test_pdf_loader_rejects_oversized_render_before_allocation(tmp_path):
 
     with pytest.raises(ValueError, match="exceeds 120000000 pixels"):
         load_pdf_pages(pdf, render_dpi=600)
+
+
+def test_pdf_loader_streaming_and_max_pages(tmp_path):
+    """iter_pdf_pages yields lazily and enforces max_pages."""
+    import pymupdf
+    from smetchik.pdf_loader import iter_pdf_pages
+
+    pdf = tmp_path / "three_pages.pdf"
+    with pymupdf.open() as doc:
+        for _ in range(3):
+            doc.new_page(width=200, height=200)
+        doc.save(str(pdf))
+
+    gen = iter_pdf_pages(pdf, render_dpi=72, max_pages=5)
+    first = next(gen)
+    assert first.page_num == 1
+    rest = list(gen)
+    assert [p.page_num for p in rest] == [2, 3]
+
+    with pytest.raises(ValueError, match="maximum page limit"):
+        next(iter_pdf_pages(pdf, render_dpi=72, max_pages=2))
+
+
+def test_expand_dual_values_mismatched_slashes():
+    """Mismatched slash counts in unit/qty must not silently drop trailing pairs."""
+    assert expand_dual_values("шт./мусор/м²", "4/1") == [("шт", 4), ("м2", 1)]
+    assert expand_dual_values("шт./м²/км", "4/1") == [("шт", 4), ("м2", 1)]
+    assert expand_dual_values("шт./м²", "4/-/1") == [("шт", 4), ("м2", 1)]
+
+
+def test_scorer_rejects_bool_and_nan_qty():
+    """Scorer must never treat bool, NaN, or inf as matching numeric quantities."""
+    from smetchik.scorer import _norm_qty_for_score, evaluate_section
+
+    assert _norm_qty_for_score(True) is None
+    assert _norm_qty_for_score(False) is None
+    assert _norm_qty_for_score(float("nan")) is None
+    assert _norm_qty_for_score(float("inf")) is None
+    assert _norm_qty_for_score("nan") is None
+    assert _norm_qty_for_score("inf") is None
+
+    pred = [{"page": 1, "name": "Труба", "unit": "м", "qty": float("nan")}]
+    etalon = [{"page": 1, "name": "Труба", "unit": "м", "qty": float("nan")}]
+    res = evaluate_section(pred, etalon, match_page=True)
+    assert res["matched"] == 0 and res["f1"] == 0.0
+
+    pred_bool = [{"page": 1, "name": "Труба", "unit": "м", "qty": True}]
+    etalon_one = [{"page": 1, "name": "Труба", "unit": "м", "qty": 1}]
+    res_bool = evaluate_section(pred_bool, etalon_one, match_page=True)
+    assert res_bool["matched"] == 0 and res_bool["f1"] == 0.0
+
+
+def test_debug_dir_preserves_unrelated_files_without_sentinel(tmp_path):
+    """--debug-dir must NOT delete pre-existing user files across repeated runs."""
+    dbg = tmp_path / "shared_dir"
+    dbg.mkdir()
+    user_file = dbg / "page_1_user.png"
+    user_file.write_bytes(b"user-owned-content")
+
+    demo = tmp_path / "demo.pdf"
+    blank = tmp_path / "blank.pdf"
+    generate_synthetic_project(demo)
+    generate_blank_pdf(blank)
+
+    # Run 1 writes smetchik artifacts + .smetchik_debug manifest
+    run_pipeline(demo, debug_dir=dbg)
+    assert user_file.is_file() and user_file.read_bytes() == b"user-owned-content"
+    assert (dbg / ".smetchik_debug").is_file()
+    assert (dbg / "page_2_works.png").is_file()
+
+    # Run 2 cleans prior smetchik artifacts while STILL preserving user_file
+    run_pipeline(blank, debug_dir=dbg)
+    assert user_file.is_file() and user_file.read_bytes() == b"user-owned-content"
+    assert not (dbg / "page_2_works.png").exists()
+    assert (dbg / "pipeline_summary.json").is_file()
+
+    # Missing PDF must not create a new debug directory
+    dbg_missing = tmp_path / "should_not_exist"
+    with pytest.raises(FileNotFoundError):
+        run_pipeline(tmp_path / "no_such.pdf", debug_dir=dbg_missing)
+    assert not dbg_missing.exists()
+
+
+def test_cli_version_and_runtime_error_handling(tmp_path, monkeypatch, capsys):
+    """--version exits 0 with smetchik 1.0.0; RuntimeError exits 1 cleanly without traceback."""
+    import solve
+    import smetchik.pipeline as pl
+
+    with pytest.raises(SystemExit) as exc_info:
+        solve.main(["--version"])
+    assert exc_info.value.code == 0
+    assert "smetchik 1.0.0" in capsys.readouterr().out
+
+    pdf = tmp_path / "blank.pdf"
+    out = tmp_path / "out.json"
+    generate_blank_pdf(pdf)
+
+    rc_ok = solve.main([str(pdf), str(out)])
+    assert rc_ok == 0
+    assert "Saved " in capsys.readouterr().out
+
+    def _boom(**_kwargs):
+        raise RuntimeError("simulated runtime failure")
+
+    monkeypatch.setattr(pl, "run_pipeline", _boom)
+    rc_err = solve.main([str(pdf), str(out)])
+    err = capsys.readouterr().err
+    assert rc_err == 1
+    assert err.startswith("Error: simulated runtime failure")
+    assert "Traceback" not in err
+
+
+def test_ocr_engine_rejects_unknown_model_hash(tmp_path):
+    """_verify_model_sha256 must fail closed for unlisted filenames."""
+    from smetchik.ocr_engine import _verify_model_sha256
+
+    unknown = tmp_path / "unexpected_model.onnx"
+    unknown.write_bytes(b"abc")
+    with pytest.raises(ValueError, match="no pinned SHA-256"):
+        _verify_model_sha256(unknown)

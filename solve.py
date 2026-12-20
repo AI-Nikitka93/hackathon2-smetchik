@@ -6,47 +6,12 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
-# Lock deterministic thread environment before importing numerical libs
-os.environ.setdefault("PYTHONHASHSEED", "0")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
-
-import pymupdf
-
-from smetchik.ocr_engine import DEFAULT_MODELS_DIR
-from smetchik.pipeline import run_pipeline
+from smetchik import __version__
 
 MIN_DPI = 50
 MAX_DPI = 600
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    """Atomically write UTF-8 text (LF) via a temp file in the target directory."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            newline="\n",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            tmp_path = Path(tmp.name)
-            tmp.write(text)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp_path, path)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,7 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output_json", help="Path to output JSON file (answer.json)")
     parser.add_argument(
         "--models-dir",
-        default=str(DEFAULT_MODELS_DIR),
+        default=None,
         help="Directory with local ONNX OCR models (default: ./models)",
     )
     parser.add_argument("--debug-dir", default=None, help="Optional directory for visual/cell debug artifacts")
@@ -74,17 +39,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Enable optional Tesseract OCR fallback (off by default for cross-machine determinism)",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Print per-page progress")
+    parser.add_argument("--version", action="version", version=f"smetchik {__version__}")
     args = parser.parse_args(argv)
 
     if args.threads < 1:
         parser.error("--threads must be >= 1")
     if not (MIN_DPI <= args.dpi <= MAX_DPI):
         parser.error(f"--dpi must be between {MIN_DPI} and {MAX_DPI}")
-
-    if args.threads != 1:
-        os.environ["OMP_NUM_THREADS"] = str(args.threads)
-        os.environ["OPENBLAS_NUM_THREADS"] = str(args.threads)
-        os.environ["MKL_NUM_THREADS"] = str(args.threads)
 
     in_path = Path(args.input_pdf)
     out_path = Path(args.output_json)
@@ -104,10 +65,24 @@ def main(argv: list[str] | None = None) -> int:
     if same_target:
         parser.error("output_json must not point to the same file as input_pdf")
 
+    # Configure thread limits BEFORE importing pymupdf / numpy / opencv / onnxruntime
+    thread_str = str(args.threads)
+    os.environ["OMP_NUM_THREADS"] = thread_str
+    os.environ["OPENBLAS_NUM_THREADS"] = thread_str
+    os.environ["MKL_NUM_THREADS"] = thread_str
+
+    import cv2
+    import pymupdf
+
+    from smetchik.ocr_engine import DEFAULT_MODELS_DIR
+    from smetchik.pipeline import _atomic_write_text, run_pipeline
+
+    models_dir = args.models_dir if args.models_dir is not None else str(DEFAULT_MODELS_DIR)
+
     try:
         result = run_pipeline(
             pdf_path=in_path,
-            models_dir=args.models_dir,
+            models_dir=models_dir,
             debug_dir=args.debug_dir,
             num_threads=args.threads,
             render_dpi=args.dpi,
@@ -115,11 +90,22 @@ def main(argv: list[str] | None = None) -> int:
             use_tesseract=args.use_tesseract,
         )
         _atomic_write_text(out_path, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-    except (FileNotFoundError, ValueError, PermissionError, OSError, pymupdf.FileDataError, pymupdf.EmptyFileError) as exc:
+    except (
+        FileNotFoundError,
+        ValueError,
+        PermissionError,
+        OSError,
+        RuntimeError,
+        cv2.error,
+        pymupdf.FileDataError,
+        pymupdf.EmptyFileError,
+    ) as exc:
         if args.verbose:
             raise
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    if not args.verbose:
+        print(f"Saved {out_path} ({len(result['materials'])} materials, {len(result['works'])} works)")
     return 0
 
 

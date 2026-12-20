@@ -45,7 +45,7 @@ def _sha256_file(path: Path) -> str:
 def _verify_model_sha256(path: Path) -> None:
     expected = MODEL_SHA256.get(path.name)
     if expected is None:
-        return
+        raise ValueError(f"Model file has no pinned SHA-256 checksum: {path.name}")
     got = _sha256_file(path)
     if got != expected:
         raise ValueError(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -23,7 +24,7 @@ from .parsers import (
     parse_works_table,
     resolve_document_mark_consensus,
 )
-from .pdf_loader import load_pdf_pages
+from .pdf_loader import iter_pdf_pages
 from .preprocess import preprocess_page
 from .table_detector import TableRegion, detect_tables, extract_table_caption_text, extract_title_block_text
 
@@ -43,7 +44,14 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
             tmp.write(data)
             tmp.flush()
             os.fsync(tmp.fileno())
-        os.replace(tmp_path, path)
+        for attempt in range(3):
+            try:
+                os.replace(tmp_path, path)
+                break
+            except PermissionError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.05)
         tmp_path = None
     finally:
         if tmp_path is not None:
@@ -132,9 +140,8 @@ def _extract_table_rows_fast(
     page_img: np.ndarray,
     table: TableRegion,
     ocr: LocalOCREngine,
-    mode_by_col: dict[int, str] | None = None,
 ) -> list[ParsedRow]:
-    """Run ONE fast full-table OCR pass (with grid lines erased), then refine suspect cells."""
+    """Run ONE fast full-table OCR pass (with grid lines erased); callers refine suspect cells."""
     x1, y1, x2, y2 = table.bbox
     table_crop = page_img[y1:y2, x1:x2]
     boxes = ocr.detect_and_recognize(table_crop, pad=16, erase_lines=True)
@@ -147,11 +154,6 @@ def _extract_table_rows_fast(
             crop = table.cell_crop(page_img, r, c, inset=0)
             align = ink_alignment(crop)
             txt, score = _bucket_to_text_score(grid[r][c])
-            mode = (mode_by_col or {}).get(c, "text")
-            if align["has_ink"] >= 0.5 and mode_by_col is not None:
-                # Only run targeted fallback for missed ink or ambiguous numeric/unit/mark cells
-                if not txt or mode in ("numeric", "unit") or (mode == "mark" and score < 0.78):
-                    txt, score = ocr.refine_cell(crop, txt, score, mode=mode)
             cells.append(TableCell(text=txt, score=score, alignment=align))
         rows.append(ParsedRow(cells=cells))
         if r >= 2 and is_title_block_row([c.text for c in cells]):
@@ -187,15 +189,46 @@ def run_pipeline(
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ocr = LocalOCREngine(models_dir=models_dir, num_threads=num_threads, use_tesseract=use_tesseract)
-    pages = load_pdf_pages(pdf_path, render_dpi=render_dpi)
 
     dbg = Path(debug_dir) if debug_dir else None
-    if dbg is not None:
+    sentinel = (dbg / ".smetchik_debug") if dbg is not None else None
+    debug_initialized = False
+    debug_written: list[str] = []
+
+    def _ensure_debug_ready() -> None:
+        nonlocal debug_initialized
+        if debug_initialized or dbg is None or sentinel is None:
+            return
         dbg.mkdir(parents=True, exist_ok=True)
-        for pattern in ("page_*.png", "page_*_cells.json", "pipeline_summary.json"):
-            for old_file in dbg.glob(pattern):
-                if old_file.is_file():
-                    old_file.unlink(missing_ok=True)
+        # Clean stale artifacts ONLY if explicitly recorded by a prior smetchik run
+        if sentinel.is_file():
+            try:
+                prev_files = json.loads(sentinel.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                prev_files = []
+            if isinstance(prev_files, list):
+                for fname in prev_files:
+                    if isinstance(fname, str) and Path(fname).name == fname and fname not in (".", "..", sentinel.name):
+                        old_file = dbg / fname
+                        if old_file.is_file():
+                            old_file.unlink(missing_ok=True)
+        debug_initialized = True
+
+    def _record_debug_bytes(name: str, data: bytes) -> None:
+        if dbg is None:
+            return
+        _ensure_debug_ready()
+        _atomic_write_bytes(dbg / name, data)
+        if name not in debug_written:
+            debug_written.append(name)
+
+    def _record_debug_text(name: str, text: str) -> None:
+        if dbg is None:
+            return
+        _ensure_debug_ready()
+        _atomic_write_text(dbg / name, text)
+        if name not in debug_written:
+            debug_written.append(name)
 
     all_materials: list[dict[str, Any]] = []
     all_works: list[dict[str, Any]] = []
@@ -231,17 +264,14 @@ def run_pipeline(
         prev_carry_emitted_count = 0
 
     def _is_emittable_material(item: dict[str, Any] | None) -> bool:
-        return bool(
-            item
-            and item.get("name")
-            and item.get("unit")
-            and isinstance(item.get("qty"), (int, float))
-            and item["qty"] > 0
-        )
+        if not item or not item.get("name") or not item.get("unit"):
+            return False
+        qty = item.get("qty")
+        return not isinstance(qty, bool) and isinstance(qty, (int, float)) and math.isfinite(qty) and qty > 0
 
     debug_log: list[dict[str, Any]] = []
 
-    for lp in pages:
+    for lp in iter_pdf_pages(pdf_path, render_dpi=render_dpi):
         pt0 = time.perf_counter()
         prep = preprocess_page(
             lp.image,
@@ -318,7 +348,7 @@ def run_pipeline(
                 ok, encoded = cv2.imencode(".png", vis)
                 if not ok:
                     raise RuntimeError(f"Failed to encode debug PNG for page {lp.page_num}")
-                _atomic_write_bytes(dbg / f"page_{lp.page_num}{suffix}_{cls.kind}.png", encoded.tobytes())
+                _record_debug_bytes(f"page_{lp.page_num}{suffix}_{cls.kind}.png", encoded.tobytes())
 
             if cls.kind not in ("materials", "works"):
                 _reset_state()
@@ -330,33 +360,41 @@ def run_pipeline(
                 continue
 
             # Accepted table: run full-table OCR pass once
-            raw_rows = _extract_table_rows_fast(img, table, ocr, mode_by_col=None)
+            raw_rows = _extract_table_rows_fast(img, table, ocr)
 
             # Map column roles dynamically (do not let data rows pollute headerless continuations)
+            # Assign explicit detected roles first so fallback indices never overwrite mapped columns.
             hdr_slice = hdr_texts[: cls.header_rows] if cls.header_rows > 0 else []
+            mode_by_col: dict[int, str] = {}
             if cls.kind == "materials":
                 if cls.header_rows == 0 and prev_kind == "materials" and prev_col_roles:
                     col_roles = prev_col_roles
                 else:
                     col_roles = map_materials_columns(hdr_slice, table.n_cols)
-                mode_by_col = {
-                    col_roles.get("pos", 0): "pos",
-                    col_roles.get("name", 1): "text",
-                    col_roles.get("mark", 2): "mark",
-                    col_roles.get("unit", 5): "unit",
-                    col_roles.get("qty", 6): "numeric",
-                }
+                role_specs = (
+                    ("pos", 0, "pos"),
+                    ("name", 1, "text"),
+                    ("mark", 2, "mark"),
+                    ("unit", 5, "unit"),
+                    ("qty", 6, "numeric"),
+                )
             else:
                 if cls.header_rows == 0 and prev_kind == "works" and prev_col_roles:
                     col_roles = prev_col_roles
                 else:
                     col_roles = map_works_columns(hdr_slice, table.n_cols)
-                mode_by_col = {
-                    col_roles.get("num", 0): "pos",
-                    col_roles.get("name", 1): "text",
-                    col_roles.get("unit", 2): "unit",
-                    col_roles.get("qty", 3): "numeric",
-                }
+                role_specs = (
+                    ("num", 0, "pos"),
+                    ("name", 1, "text"),
+                    ("unit", 2, "unit"),
+                    ("qty", 3, "numeric"),
+                )
+            for role_key, _default_idx, mode in role_specs:
+                if role_key in col_roles:
+                    mode_by_col.setdefault(col_roles[role_key], mode)
+            for role_key, default_idx, mode in role_specs:
+                if role_key not in col_roles and default_idx < table.n_cols:
+                    mode_by_col.setdefault(default_idx, mode)
 
             # Refine only suspect/missing cells in place (no duplicate full-table OCR!)
             for r_idx, row in enumerate(raw_rows):
@@ -388,8 +426,8 @@ def run_pipeline(
 
             if dbg is not None:
                 raw_dump = [[c.text for c in r.cells] for r in raw_rows]
-                _atomic_write_text(
-                    dbg / f"page_{lp.page_num}{suffix}_{cls.kind}_cells.json",
+                _record_debug_text(
+                    f"page_{lp.page_num}{suffix}_{cls.kind}_cells.json",
                     json.dumps(
                         {
                             "page": lp.page_num,
@@ -473,11 +511,12 @@ def run_pipeline(
 
     resolve_document_mark_consensus(all_materials, all_works)
     elapsed = time.perf_counter() - t0
-    if dbg is not None:
-        _atomic_write_text(
-            dbg / "pipeline_summary.json",
+    if dbg is not None and sentinel is not None:
+        _record_debug_text(
+            "pipeline_summary.json",
             json.dumps({"elapsed_s": round(elapsed, 2), "pages": debug_log}, ensure_ascii=False, indent=2) + "\n",
         )
+        _atomic_write_text(sentinel, json.dumps(debug_written, ensure_ascii=False, indent=2) + "\n")
     if verbose:
         print(f"Done in {elapsed:.2f}s: {len(all_materials)} materials, {len(all_works)} works")
 

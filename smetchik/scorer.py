@@ -1,6 +1,8 @@
 """Independent local F1 & mark_acc evaluator matching the competition rules."""
 from __future__ import annotations
 
+from difflib import SequenceMatcher
+import math
 import re
 from typing import Any
 
@@ -15,13 +17,15 @@ def _norm_unit_for_score(u: str) -> str:
 
 
 def _norm_qty_for_score(q: Any) -> float | None:
-    if q is None:
+    if q is None or isinstance(q, bool):
         return None
     if isinstance(q, (int, float)):
-        return float(q)
+        val = float(q)
+        return val if math.isfinite(val) else None
     s = str(q).strip().replace(" ", "").replace(",", ".")
     try:
-        return float(s)
+        val = float(s)
+        return val if math.isfinite(val) else None
     except ValueError:
         return None
 
@@ -45,7 +49,6 @@ def name_similarity(a: str, b: str) -> float:
     if sa == sb:
         return 1.0
     # Token Jaccard + SequenceMatcher ratio
-    from difflib import SequenceMatcher
     set_a, set_b = set(ta), set(tb)
     jacc = len(set_a & set_b) / float(len(set_a | set_b))
     seq = SequenceMatcher(None, sa, sb).ratio()

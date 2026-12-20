@@ -338,3 +338,27 @@ def test_full_e2e_offline_socket_guard(tmp_path: Path, monkeypatch: pytest.Monke
     pred = run_pipeline(pdf)
     score = evaluate_answer(pred, etalon, match_page=True)
     assert score["score"] >= 0.90, f"Offline E2E score too low: {score}"
+
+
+def test_e2e_offline_sys_audithook(tmp_path: Path):
+    """Audit-hook verification: zero outbound socket/urllib events during run_pipeline."""
+    import sys
+
+    blocked: list[str] = []
+    active = True
+
+    def _audit_hook(event: str, _args: tuple) -> None:
+        if active and event in ("socket.connect", "socket.getaddrinfo", "urllib.Request"):
+            blocked.append(event)
+
+    sys.addaudithook(_audit_hook)
+    try:
+        pdf = tmp_path / "unseen_audit.pdf"
+        etalon = generate_unseen_water_pdf(pdf)
+        pred = run_pipeline(pdf)
+    finally:
+        active = False
+
+    score = evaluate_answer(pred, etalon, match_page=True)
+    assert blocked == [], f"Unexpected network audit events during offline solve: {blocked}"
+    assert score["score"] >= 0.90, f"Offline audit-hook E2E score too low: {score}"

@@ -224,6 +224,15 @@ def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | flo
 
     pairs: list[tuple[str, int | float]] = []
 
+    if len(u_parts) > 1 and len(q_parts) > 1 and len(u_parts) != len(q_parts):
+        valid_u = [u for u in u_parts if is_valid_unit(normalize_unit(u))]
+        if valid_u:
+            u_parts = valid_u
+        if len(u_parts) != len(q_parts):
+            non_empty_q = [q for q in q_parts if parse_qty(q) is not None]
+            if len(non_empty_q) == len(u_parts):
+                q_parts = non_empty_q
+
     if len(u_parts) == len(q_parts) and len(u_parts) > 1:
         for up, qp in zip(u_parts, q_parts):
             nu = normalize_unit(up)
@@ -239,6 +248,14 @@ def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | flo
                 nq = parse_qty(qp)
                 if nq is not None:
                     pairs.append((nu, nq))
+        return pairs
+
+    if len(u_parts) > 1 and len(q_parts) > 1:
+        for up, qp in zip(u_parts, q_parts):
+            nu = normalize_unit(up)
+            nq = parse_qty(qp)
+            if nu and nq is not None:
+                pairs.append((nu, nq))
         return pairs
 
     # Single value fallback (also handle unit accidentally containing slash when qty has 1 value)
