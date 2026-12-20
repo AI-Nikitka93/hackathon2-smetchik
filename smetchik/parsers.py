@@ -49,6 +49,12 @@ _UNIT_EXACT_MAP = {
     "м": "м",
     "пм": "п.м",
     "п.м": "п.м",
+    "мп": "м.п",
+    "м.п": "м.п",
+    "м.п.": "м.п",
+    "погм": "пог.м",
+    "пог.м": "пог.м",
+    "пог.м.": "пог.м",
     "м2": "м2",
     "м²": "м2",
     "м^2": "м2",
@@ -63,20 +69,28 @@ _UNIT_EXACT_MAP = {
     "мз": "м3",
     "км": "км",
     "кг": "кг",
-    "к2": "кг",
     "т": "т",
     "компл": "компл",
+    "комплект": "компл",
+    "к-т": "компл",
+    "упак": "упак",
+    "пач": "пач",
+    "кор": "кор",
+    "100шт": "100шт",
+    "1000шт": "1000шт",
+    "тыс.шт": "тыс.шт",
+    "маш.-ч": "маш.-ч",
+    "маш-ч": "маш.-ч",
+    "маш.ч": "маш.-ч",
+    "чел.-ч": "чел.-ч",
+    "чел-ч": "чел.-ч",
+    "чел.ч": "чел.-ч",
     "кмкаб": "км.каб",
     "км.каб": "км.каб",
     "км.каб.": "км.каб",
     "км.кабь": "км.каб",
-    "км.каδ": "км.каб",
-    "км.ка6": "км.каб",
-    "км.ккаб": "км.каб",
     "кмтр": "км.тр",
     "км.тр": "км.тр",
-    "км.шр": "км.тр",
-    "км.мр": "км.тр",
     "км.тр.": "км.тр",
     "кмленты": "км.ленты",
     "км.ленты": "км.ленты",
@@ -85,8 +99,6 @@ _UNIT_EXACT_MAP = {
     "стр.дл": "стр.дл",
     "стр.дл.": "стр.дл",
     "cmp.дл": "стр.дл",
-    "cmp.ал": "стр.дл",
-    "стр.ал": "стр.дл",
 }
 
 # Canonical Russian unit prefixes are kept inside _UNIT_EXACT_PREFIXES / is_valid_unit()
@@ -101,8 +113,10 @@ def normalize_unit(raw: str) -> str:
     s = s.replace("²", "2").replace("³", "3").replace("⁰", "0").replace("¹", "1")
     s = s.replace("δ", "б").replace("Δ", "А").replace("β", "в").replace("α", "а")
     s = re.sub(r"\s+", "", s)
-    s = re.sub(r"[^A-Za-zА-Яа-яЁё0-9./²³^]+", "", s)
+    s = re.sub(r"[^A-Za-zА-Яа-яЁё0-9./²³^-]+", "", s)
     s = s.rstrip(".")
+    if not s or re.fullmatch(r"-+", s):
+        return ""
     low = s.lower()
     if low in _UNIT_EXACT_MAP:
         return _UNIT_EXACT_MAP[low]
@@ -120,7 +134,7 @@ def normalize_unit(raw: str) -> str:
         return "км.тр"
     if re.fullmatch(r"[кk][мm]\.?л[еe]нт[ыи]", low):
         return "км.ленты"
-    if re.fullmatch(r"[cс][тm][рp]\.?[дa][лn]", low):
+    if re.fullmatch(r"[cс][тm][рp]\.?[даa][лn]", low):
         return "стр.дл"
     if re.fullmatch(r"[уy]ч[аa][сc][тm][оo][кk]", low):
         return "участок"
@@ -140,8 +154,10 @@ def normalize_unit(raw: str) -> str:
 
 
 _UNIT_EXACT_PREFIXES = (
-    "шт", "м", "м2", "м3", "км", "кг", "т", "г", "л", "п.м", "компл", "участок", "стр.дл", "уч",
-    "пар", "ед", "уп", "бухт", "рул", "лист", "изд",
+    "шт", "м", "м2", "м3", "км", "кг", "т", "г", "л", "п.м", "м.п", "пог.м",
+    "компл", "участок", "стр.дл", "уч",
+    "пар", "ед", "уп", "упак", "пач", "кор", "бухт", "рул", "лист", "изд",
+    "100шт", "1000шт", "тыс.шт", "маш.-ч", "чел.-ч",
 )
 
 
@@ -153,7 +169,9 @@ def is_valid_unit(u: str) -> bool:
         return True
     if any(low.startswith(p + ".") for p in ("км", "п", "стр", "шт", "уч", "компл", "изд", "ед", "уп")):
         return len(low) <= 16
-    if re.fullmatch(r"\d+м[23]?", low):
+    if re.fullmatch(r"\d+(?:м[23]?|шт)", low):
+        return True
+    if re.fullmatch(r"(?:пог\.?м|м\.?п|маш\.?-?ч|чел\.?-?ч|тыс\.?шт|к-т)", low):
         return True
     return False
 
@@ -176,8 +194,8 @@ def parse_qty(raw: str) -> int | float | None:
     s = _clean_number_str(raw)
     if not s or re.fullmatch(r"-+", s):
         return None
-    # Strip trailing unit noise accidentally attached to number
-    s = s.replace(",", ".")
+    # Strip trailing OCR punctuation (e.g. '4.' -> '4') and normalize decimal comma
+    s = s.replace(",", ".").rstrip(".")
     m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
     if not m:
         return None
@@ -238,9 +256,8 @@ def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | flo
 def _clean_text(s: str) -> str:
     s = re.sub(r"\s+", " ", (s or "").strip())
     s = s.replace("“", '"').replace("”", '"').replace("„", '"')
-    # Fix OCR 'δ' -> 'б' in Cyrillic words (never affect pure Latin)
-    s = re.sub(r"(?<=[А-Яа-яЁё])δ", "б", s)
-    s = re.sub(r"δ(?=[А-Яа-яЁё])", "б", s)
+    # Fix OCR 'δ' -> 'б' adjacent to ASCII/Cyrillic letters
+    s = re.sub(r"(?<=[A-Za-zА-Яа-яЁё])δ|δ(?=[A-Za-zА-Яа-яЁё])", "б", s)
     return s.strip()
 
 
@@ -277,9 +294,16 @@ def _normalize_mark(s: str) -> str:
     s = re.sub(r"\$(?=\d)", "ф", s)
     s = re.sub(r"\bTY(?=\s+(?:BY|РБ|РФ|\d))", "ТУ", s)
     s = re.sub(r"[A-Za-zА-Яа-яЁё0-9\-]+", _unify_mixed_cyr_token, s)
-    # Digit '3' flanked on both sides by uppercase Cyrillic letters is OCR confusion for 'З'
-    s = re.sub(r"(?<=[А-ЯЁ])3(?=[А-ЯЁ])", "З", s)
+    # Digit '3' inside uppercase Cyrillic letter sequences of length >= 4 is OCR confusion for 'З'
+    s = re.sub(r"(?<=[А-ЯЁ]{2})3(?=[А-ЯЁ])|(?<=[А-ЯЁ])3(?=[А-ЯЁ]{2})", "З", s)
     return s.strip()
+
+
+_LATIN_TECH_STOP = frozenset({
+    "CAT", "MAX", "MIN", "COM", "TOP", "BOX", "APP", "MAP", "CAP", "TAP",
+    "PRO", "ECO", "EXT", "AMP", "OHM", "RPM", "ATM", "BAR", "CAM", "MAC",
+    "TCP", "HEX", "RAW", "RAM", "ROM", "EXP", "MIX", "AUX",
+})
 
 
 def resolve_document_mark_consensus(
@@ -290,7 +314,7 @@ def resolve_document_mark_consensus(
 
     Only acts on uppercase tokens composed 100% of visual Latin/Cyrillic homoglyphs (len >= 3)
     whose exact visual skeleton already appears in Cyrillic elsewhere in the same document.
-    Genuine Latin tokens (DF, IP65, DU-200, UV/LED, BY) are never modified.
+    Genuine Latin tokens (DF, IP65, DU-200, UV/LED, BY, CAT-5e) are never modified.
     """
     counts: dict[str, dict[str, int]] = {}
     corpus_texts: list[str] = []
@@ -301,9 +325,15 @@ def resolve_document_mark_consensus(
         corpus_texts.append(m.get("mark", ""))
 
     for text in corpus_texts:
-        for tok in re.findall(r"[A-Za-zА-Яа-яЁё]{3,}", text or ""):
+        for m_tok in re.finditer(r"[A-Za-zА-Яа-яЁё]{3,}", text or ""):
+            tok = m_tok.group(0)
             if not tok.isupper():
                 continue
+            if len(tok) < 4:
+                after = m_tok.string[m_tok.end():m_tok.end() + 1]
+                before = m_tok.string[m_tok.start() - 1:m_tok.start()] if m_tok.start() > 0 else ""
+                if not ((after and (after.isdigit() or after == "-")) or (before and (before.isdigit() or before == "-"))):
+                    continue
             if any("\u0400" <= ch <= "\u04ff" for ch in tok) and not any(ch in _UNIQUELY_LATIN for ch in tok):
                 canon_cyr = tok.translate(_MIXED_LAT_TO_CYR)
                 skel = canon_cyr.translate(_CYR_SKELETON_MAP).upper()
@@ -319,7 +349,11 @@ def resolve_document_mark_consensus(
 
     def _replace_tok(match: re.Match[str]) -> str:
         tok = match.group(0)
+        if tok in _LATIN_TECH_STOP:
+            return tok
         if len(tok) < 3 or not tok.isupper() or not all(ch in _LAT_HOMOGLYPHS_ONLY for ch in tok):
+            return tok
+        if re.match(r"-\d+[A-Za-z]", match.string[match.end():]):
             return tok
         return consensus.get(tok, tok)
 
@@ -331,10 +365,20 @@ def resolve_document_mark_consensus(
 
 def _is_dash_prefixed(text: str) -> tuple[bool, str]:
     t = text.strip()
-    m = re.match(r"^[-–—−]\s*(.+)$", t)
+    m = re.match(r"^[-–—−•·*+]\s*([А-Яа-яЁёA-Za-z].*)$", t)
     if m:
         return True, m.group(1).strip()
+    m2 = re.match(r"^[-–—−•·*+]\s+(.+)$", t)
+    if m2:
+        return True, m2.group(1).strip()
     return False, t
+
+
+def _is_summary_row(name: str) -> bool:
+    t = (name or "").strip().lower().replace("ё", "е")
+    if not t:
+        return False
+    return bool(re.match(r"^(?:итого|всего|в\s+том\s+числе|в\s+т\.?\s*ч\.?)(?:\b|[\s:.,])", t))
 
 
 def _is_centered(alignment: dict[str, float]) -> bool:
@@ -392,15 +436,20 @@ def _extract_leading_pos(name: str) -> tuple[str, str]:
 
 
 def _is_pos_like(s: str) -> bool:
-    t = s.strip().rstrip(".")
-    if not t:
+    t = s.strip().rstrip(".)")
+    if not t or len(t) > 10:
         return False
-    return bool(re.fullmatch(r"\d+(?:\.\d+)*", t))
+    return bool(re.fullmatch(r"(?:\d+(?:\.\d+)*[а-яёa-z]?|[а-яёa-z]-?\d+(?:\.\d+)*)", t, flags=re.IGNORECASE))
 
 
 # ---------------------------------------------------------------------------
 # Dynamic column role mapping
 # ---------------------------------------------------------------------------
+
+def _assign_default(roles: dict[str, int], key: str, idx: int, n_cols: int) -> None:
+    if key not in roles and 0 <= idx < n_cols and idx not in roles.values():
+        roles[key] = idx
+
 
 def map_materials_columns(header_rows: list[list[str]], n_cols: int) -> dict[str, int]:
     """Map column indices for GOST Specification table (Поз, Наименование, Марка, Ед, Кол)."""
@@ -420,28 +469,28 @@ def map_materials_columns(header_rows: list[list[str]], n_cols: int) -> dict[str
             roles["mark"] = c
         elif "unit" not in roles and re.search(r"един|ед\.?\s*[иu][з3]м|\bизме|\bu3me|\bед\b", t):
             roles["unit"] = c
-        elif "qty" not in roles and re.search(r"колич|кол-?в?о|кол-?б?о|честв|коли-", t):
+        elif "qty" not in roles and re.search(r"колич|(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])|честв|коли-", t):
             roles["qty"] = c
 
     # Standard GOST 21.110 Form 1 fallback (9 columns: 0=pos,1=name,2=mark,3=code,4=supp,5=unit,6=qty,7=mass,8=note)
     if n_cols == 9:
-        roles.setdefault("pos", 0)
-        roles.setdefault("name", 1)
-        roles.setdefault("mark", 2)
-        roles.setdefault("unit", 5)
-        roles.setdefault("qty", 6)
+        _assign_default(roles, "pos", 0, n_cols)
+        _assign_default(roles, "name", 1, n_cols)
+        _assign_default(roles, "mark", 2, n_cols)
+        _assign_default(roles, "unit", 5, n_cols)
+        _assign_default(roles, "qty", 6, n_cols)
     elif n_cols == 8:
-        roles.setdefault("pos", 0)
-        roles.setdefault("name", 1)
-        roles.setdefault("mark", 2)
-        roles.setdefault("unit", 5)
-        roles.setdefault("qty", 6)
+        _assign_default(roles, "pos", 0, n_cols)
+        _assign_default(roles, "name", 1, n_cols)
+        _assign_default(roles, "mark", 2, n_cols)
+        _assign_default(roles, "unit", 5, n_cols)
+        _assign_default(roles, "qty", 6, n_cols)
     elif n_cols >= 5:
-        roles.setdefault("pos", 0)
-        roles.setdefault("name", 1)
-        roles.setdefault("mark", 2)
-        roles.setdefault("unit", min(n_cols - 2, 3))
-        roles.setdefault("qty", min(n_cols - 1, 4))
+        _assign_default(roles, "pos", 0, n_cols)
+        _assign_default(roles, "name", 1, n_cols)
+        _assign_default(roles, "mark", 2, n_cols)
+        _assign_default(roles, "unit", min(n_cols - 2, 3), n_cols)
+        _assign_default(roles, "qty", min(n_cols - 1, 4), n_cols)
     return roles
 
 
@@ -461,14 +510,14 @@ def map_works_columns(header_rows: list[list[str]], n_cols: int) -> dict[str, in
             roles["name"] = c
         elif "unit" not in roles and re.search(r"\b(?:ед|ed)\.?\s*|изм|u3m", t):
             roles["unit"] = c
-        elif "qty" not in roles and re.search(r"кол-?в?о|кол-?б?о|об[ъь]?ем|колич", t):
+        elif "qty" not in roles and re.search(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])|об[ъь]?ем|колич", t):
             roles["qty"] = c
 
     if n_cols >= 4:
-        roles.setdefault("num", 0)
-        roles.setdefault("name", 1)
-        roles.setdefault("unit", 2)
-        roles.setdefault("qty", 3)
+        _assign_default(roles, "num", 0, n_cols)
+        _assign_default(roles, "name", 1, n_cols)
+        _assign_default(roles, "unit", 2, n_cols)
+        _assign_default(roles, "qty", 3, n_cols)
     return roles
 
 
@@ -482,7 +531,9 @@ def parse_materials_table(
     col_roles: dict[str, int],
     header_rows: int,
     carry_over_item: dict[str, Any] | None = None,
-) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    carry_over_items: list[dict[str, Any]] | None = None,
+    return_group: bool = False,
+) -> tuple[list[dict[str, Any]], Any]:
     """Parse Specification rows into materials list with page provenance."""
     i_pos = col_roles.get("pos", 0)
     i_name = col_roles.get("name", 1)
@@ -496,9 +547,15 @@ def parse_materials_table(
         return TableCell("", 0.0, {"has_ink": 0.0, "left_gap": 1.0, "right_gap": 1.0, "center_offset": 0.0})
 
     items: list[dict[str, Any]] = []
-    if carry_over_item is not None:
-        items.append(carry_over_item)
-    last_item: dict[str, Any] | None = carry_over_item
+    seed_group: list[dict[str, Any]] = []
+    if carry_over_items:
+        seed_group = [dict(x) for x in carry_over_items if x is not None]
+    elif carry_over_item is not None:
+        seed_group = [carry_over_item]
+    if seed_group:
+        items.extend(seed_group)
+    last_item: dict[str, Any] | None = seed_group[-1] if seed_group else None
+    last_items: list[dict[str, Any]] = list(seed_group)
 
     for r_idx, row in enumerate(rows):
         if r_idx < header_rows:
@@ -524,9 +581,16 @@ def parse_materials_table(
         if not any((raw_pos, raw_name, raw_mark, raw_unit, raw_qty)):
             continue
 
+        # Skip summary rows (Итого / Всего / В том числе / В т.ч.)
+        if _is_summary_row(raw_name):
+            last_item = None
+            last_items = []
+            continue
+
         # Exclude GOST section headings (even if stray duplicate unit/qty appears on the row)
         if _is_section_heading_materials(raw_name, raw_pos, c_name.alignment):
             last_item = None
+            last_items = []
             continue
 
         # Extract leading X.Y position if CAD placed it inside the Наименование column
@@ -546,57 +610,102 @@ def parse_materials_table(
         norm_u = normalize_unit(raw_unit)
         valid_u = is_valid_unit(norm_u)
         qty_val = parse_qty(raw_qty)
+        pairs = [(u, q) for u, q in expand_dual_values(raw_unit, raw_qty) if is_valid_unit(u)]
 
         has_pos = _is_pos_like(pos)
 
         # Case 1: New numbered item row
         if has_pos:
-            item = {
-                "page": page_num,
-                "pos": pos.strip().rstrip("."),
-                "name": name,
-                "mark": raw_mark,
-                "unit": norm_u if valid_u else "",
-                "qty": qty_val,
-            }
-            items.append(item)
-            last_item = item
+            pos_clean = pos.strip().rstrip(".)")
+            if len(pairs) > 1:
+                emitted_group: list[dict[str, Any]] = []
+                for u, q in pairs:
+                    item = {
+                        "page": page_num,
+                        "pos": pos_clean,
+                        "name": name,
+                        "mark": raw_mark,
+                        "unit": u,
+                        "qty": q,
+                    }
+                    items.append(item)
+                    emitted_group.append(item)
+                last_items = emitted_group
+                last_item = emitted_group[-1]
+            else:
+                u_val = pairs[0][0] if pairs else (norm_u if valid_u else "")
+                q_val = pairs[0][1] if pairs else qty_val
+                item = {
+                    "page": page_num,
+                    "pos": pos_clean,
+                    "name": name,
+                    "mark": raw_mark,
+                    "unit": u_val,
+                    "qty": q_val,
+                }
+                items.append(item)
+                last_item = item
+                last_items = [item]
             continue
 
-        # Case 2: Unnumbered continuation row (NO pos, NO valid unit)
-        # Always merge into previous active item; ignore any stray duplicate qty!
-        if not valid_u:
-            if last_item is not None:
+        # Case 2: Unnumbered continuation row (NO pos, NO valid unit, NO dual pairs)
+        # Always merge into previous active item(s); ignore any stray duplicate qty!
+        if not valid_u and not pairs:
+            targets = last_items if last_items else ([last_item] if last_item is not None else [])
+            for tgt in targets:
                 if name:
-                    last_item["name"] = f"{last_item['name']} {name}".strip()
+                    tgt["name"] = f"{tgt['name']} {name}".strip()
                 if raw_mark:
                     # Prefer keeping the primary mark first, append TU/standard info
-                    last_item["mark"] = f"{last_item['mark']} {raw_mark}".strip() if last_item["mark"] else raw_mark
+                    tgt["mark"] = f"{tgt['mark']} {raw_mark}".strip() if tgt["mark"] else raw_mark
             continue
 
-        # Case 3: Unnumbered row WITH valid unit & qty
+        # Case 3: Unnumbered row WITH valid unit / dual pairs
         # If preceding item is still pending (no qty yet), attach unit/qty & merge text
         if last_item is not None and (last_item.get("qty") is None or not last_item.get("unit")):
             if name:
                 last_item["name"] = f"{last_item['name']} {name}".strip()
             if raw_mark:
                 last_item["mark"] = f"{last_item['mark']} {raw_mark}".strip() if last_item["mark"] else raw_mark
-            last_item["unit"] = norm_u
-            last_item["qty"] = qty_val
+            if pairs:
+                last_item["unit"] = pairs[0][0]
+                last_item["qty"] = pairs[0][1]
+                emitted_group = [last_item]
+                for u, q in pairs[1:]:
+                    extra = {
+                        "page": last_item["page"],
+                        "pos": last_item["pos"],
+                        "name": last_item["name"],
+                        "mark": last_item["mark"],
+                        "unit": u,
+                        "qty": q,
+                    }
+                    items.append(extra)
+                    emitted_group.append(extra)
+                last_items = emitted_group
+                last_item = emitted_group[-1]
+            else:
+                last_item["unit"] = norm_u
+                last_item["qty"] = qty_val
+                last_items = [last_item]
             continue
 
-        # Otherwise emit as an unnumbered material item if it has a valid name & qty
-        if name and qty_val is not None:
-            item = {
-                "page": page_num,
-                "pos": "",
-                "name": name,
-                "mark": raw_mark,
-                "unit": norm_u,
-                "qty": qty_val,
-            }
-            items.append(item)
-            last_item = item
+        # Otherwise emit as unnumbered material item(s) if it has a valid name & pairs
+        if name and pairs:
+            emitted_group = []
+            for u, q in pairs:
+                item = {
+                    "page": page_num,
+                    "pos": "",
+                    "name": name,
+                    "mark": raw_mark,
+                    "unit": u,
+                    "qty": q,
+                }
+                items.append(item)
+                emitted_group.append(item)
+            last_items = emitted_group
+            last_item = emitted_group[-1]
 
     # Finalize: keep only items with positive qty and non-empty name.
     # Return the trailing item so cross-page continuations can append to it
@@ -612,6 +721,8 @@ def parse_materials_table(
                 "unit": it["unit"],
                 "qty": it["qty"],
             })
+    if return_group:
+        return out, last_items
     return out, last_item
 
 
@@ -628,7 +739,9 @@ def parse_works_table(
     in_required_materials: bool = False,
     carry_over_works: list[dict[str, Any]] | None = None,
     pending_parent_no_qty: bool = False,
-) -> tuple[list[dict[str, Any]], str | None, bool, list[dict[str, Any]], bool]:
+    pending_dash_subitem: str | None = None,
+    return_dash: bool = False,
+) -> tuple[Any, ...]:
     """Parse ВОР rows into works list, handling sub-items, dual values, and 'Потребное кол-во'."""
     i_num = col_roles.get("num", 0)
     i_name = col_roles.get("name", 1)
@@ -657,7 +770,7 @@ def parse_works_table(
         c_unit = _cell(row, i_unit)
         c_qty = _cell(row, i_qty)
 
-        raw_num = _clean_text(c_num.text).rstrip(".")
+        raw_num = _clean_text(c_num.text).rstrip(".)")
         raw_name = _clean_text(c_name.text)
         raw_unit = c_unit.text.strip()
         raw_qty = c_qty.text.strip()
@@ -665,7 +778,7 @@ def parse_works_table(
         if not any((raw_num, raw_name, raw_unit, raw_qty)):
             continue
 
-        num_is_valid = bool(re.fullmatch(r"\d+(?:\.\d+)*", raw_num))
+        num_is_valid = bool(re.fullmatch(r"\d+(?:\.\d+)*[а-яёa-z]?", raw_num, flags=re.IGNORECASE))
         is_dash, dash_body = _is_dash_prefixed(raw_name)
         pairs = expand_dual_values(raw_unit, raw_qty)
         is_centered = _is_centered(c_name.alignment)
@@ -676,6 +789,7 @@ def parse_works_table(
             parent_work = None
             last_emitted_refs = []
             pending_parent_no_qty = False
+            pending_dash_subitem = None
             continue
 
         # Exit "Потребное количество" on new numbered item OR centered section header
@@ -694,9 +808,18 @@ def parse_works_table(
                 parent_work = None
                 last_emitted_refs = []
                 pending_parent_no_qty = False
+                pending_dash_subitem = None
                 continue
             else:
                 continue
+
+        # Skip summary rows (Итого / Всего / В том числе / В т.ч.)
+        if _is_summary_row(raw_name):
+            parent_work = None
+            last_emitted_refs = []
+            pending_parent_no_qty = False
+            pending_dash_subitem = None
+            continue
 
         # Stray single-digit junk row (e.g. '0')
         if not num_is_valid and not pairs and re.fullmatch(r"[\d.,\-–—]+", raw_name):
@@ -707,6 +830,7 @@ def parse_works_table(
             parent_work = None
             last_emitted_refs = []
             pending_parent_no_qty = False
+            pending_dash_subitem = None
             continue
 
         # Case 1: Dash-prefixed sub-item
@@ -723,6 +847,10 @@ def parse_works_table(
                     works.append(obj)
                     last_emitted_refs.append(obj)
                 pending_parent_no_qty = False
+                pending_dash_subitem = None
+            else:
+                pending_dash_subitem = full_name
+                last_emitted_refs = []
             continue
 
         # Case 2: Numbered work item row
@@ -730,6 +858,7 @@ def parse_works_table(
             clean_parent = raw_name.rstrip(":").strip()
             parent_work = clean_parent if clean_parent else None
             last_emitted_refs = []
+            pending_dash_subitem = None
             if pairs:
                 for unit, qty in pairs:
                     obj = {"page": page_num, "name": clean_parent, "unit": unit, "qty": qty}
@@ -742,7 +871,11 @@ def parse_works_table(
 
         # Case 3: Unnumbered non-dash row WITH qty/unit -> standalone work item (or continuation with qty)
         if pairs:
-            if pending_parent_no_qty and parent_work:
+            if pending_dash_subitem:
+                full_name = _clean_text(f"{pending_dash_subitem} {raw_name}") if raw_name else pending_dash_subitem
+                pending_dash_subitem = None
+                pending_parent_no_qty = False
+            elif pending_parent_no_qty and parent_work:
                 full_name = f"{parent_work} {raw_name}".strip() if raw_name else parent_work
                 pending_parent_no_qty = False
             else:
@@ -758,10 +891,14 @@ def parse_works_table(
 
         # Case 4: Unnumbered, non-dash, no qty -> wrapped continuation line!
         if raw_name:
-            if last_emitted_refs:
+            if pending_dash_subitem:
+                pending_dash_subitem = _clean_text(f"{pending_dash_subitem} {raw_name}")
+            elif last_emitted_refs:
                 for obj in last_emitted_refs:
                     obj["name"] = _clean_text(f"{obj['name']} {raw_name}")
             elif pending_parent_no_qty and parent_work:
                 parent_work = _clean_text(f"{parent_work} {raw_name}").rstrip(":").strip()
 
+    if return_dash:
+        return works, parent_work, in_required_materials, last_emitted_refs, pending_parent_no_qty, pending_dash_subitem
     return works, parent_work, in_required_materials, last_emitted_refs, pending_parent_no_qty
