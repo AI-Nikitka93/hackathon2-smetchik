@@ -543,3 +543,124 @@ def test_auditor_p1_regressions():
     )
     assert dash2 is None
     assert wr2 == [{"page": 2, "name": "Прокладка линии в траншее глубиной не менее 0,8 м", "unit": "м", "qty": 25}]
+
+
+def test_cli_same_path_refuses_overwrite(tmp_path):
+    """Same input_pdf and output_json must exit 2 without touching the source PDF."""
+    import hashlib
+    import solve
+
+    pdf = tmp_path / "source.pdf"
+    generate_blank_pdf(pdf)
+    before = hashlib.sha256(pdf.read_bytes()).hexdigest()
+
+    with pytest.raises(SystemExit) as exc_info:
+        solve.main([str(pdf), str(pdf)])
+    assert exc_info.value.code == 2
+    assert hashlib.sha256(pdf.read_bytes()).hexdigest() == before
+
+
+def test_cli_invalid_args_and_output_dir(tmp_path, capsys):
+    """Invalid --dpi/--threads and directory output must fail early with exit code 2."""
+    import solve
+
+    pdf = tmp_path / "blank.pdf"
+    out = tmp_path / "out.json"
+    generate_blank_pdf(pdf)
+
+    for bad_args in (
+        ["--dpi", "0"],
+        ["--dpi", "999"],
+        ["--threads", "0"],
+        ["--threads", "-1"],
+    ):
+        with pytest.raises(SystemExit) as exc_info:
+            solve.main([str(pdf), str(out), *bad_args])
+        assert exc_info.value.code == 2
+
+    rc_dir = solve.main([str(pdf), str(tmp_path)])
+    assert rc_dir == 2
+    assert "directory" in capsys.readouterr().err.lower()
+
+
+def test_cli_bad_pdfs_concise_errors(tmp_path, capsys):
+    """Missing, empty, corrupt, and encrypted PDFs exit 1 with concise error (no traceback)."""
+    import pymupdf
+    import solve
+
+    out = tmp_path / "out.json"
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.touch()
+    corrupt_pdf = tmp_path / "corrupt.pdf"
+    corrupt_pdf.write_bytes(b"Not a PDF.\n")
+    base_pdf = tmp_path / "base.pdf"
+    generate_blank_pdf(base_pdf)
+    locked_pdf = tmp_path / "locked.pdf"
+    with pymupdf.open(str(base_pdf)) as doc:
+        doc.save(
+            str(locked_pdf),
+            encryption=pymupdf.PDF_ENCRYPT_AES_256,
+            owner_pw="owner-secret",
+            user_pw="reader-secret",
+        )
+
+    for bad in (tmp_path / "missing.pdf", empty_pdf, corrupt_pdf, locked_pdf):
+        rc = solve.main([str(bad), str(out)])
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert not out.exists()
+        assert captured.err.startswith("Error:")
+        assert "Traceback" not in captured.err
+
+
+def test_debug_dir_unicode_png_and_stale_cleanup(tmp_path):
+    """Unicode --debug-dir writes valid PNGs and cleans stale files on reuse."""
+    dbg = tmp_path / "Диагностика"
+    demo = tmp_path / "demo.pdf"
+    blank = tmp_path / "blank.pdf"
+    generate_synthetic_project(demo)
+    generate_blank_pdf(blank)
+
+    run_pipeline(demo, debug_dir=dbg)
+    png_works = dbg / "page_2_works.png"
+    png_mats = dbg / "page_3_materials.png"
+    assert png_works.is_file() and png_works.read_bytes().startswith(b"\x89PNG")
+    assert png_mats.is_file() and png_mats.read_bytes().startswith(b"\x89PNG")
+    assert (dbg / "page_2_works_cells.json").is_file()
+
+    run_pipeline(blank, debug_dir=dbg)
+    assert not png_works.exists()
+    assert not png_mats.exists()
+    assert not (dbg / "page_2_works_cells.json").exists()
+    assert not (dbg / "page_3_materials_cells.json").exists()
+    assert (dbg / "pipeline_summary.json").is_file()
+
+
+def test_ocr_engine_rejects_corrupted_model_sha256(tmp_path):
+    """LocalOCREngine must reject tampered/corrupted model files via SHA-256."""
+    from smetchik.ocr_engine import LocalOCREngine
+
+    for fname in (
+        "ch_PP-OCRv5_det_mobile.onnx",
+        "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+        "eslav_PP-OCRv5_rec_mobile.onnx",
+        "ppocrv5_eslav_dict.txt",
+    ):
+        (tmp_path / fname).write_bytes(b"corrupted-bytes")
+
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        LocalOCREngine(models_dir=tmp_path)
+
+
+def test_pdf_loader_rejects_oversized_render_before_allocation(tmp_path):
+    """Oversized PDF page within allowed DPI must fail before get_pixmap allocates RAM."""
+    import pymupdf
+    from smetchik.pdf_loader import load_pdf_pages
+
+    pdf = tmp_path / "huge_page.pdf"
+    with pymupdf.open() as doc:
+        doc.new_page(width=2384, height=3370)  # A0 at 600 DPI -> ~558 MP
+        doc.save(str(pdf))
+
+    with pytest.raises(ValueError, match="exceeds 120000000 pixels"):
+        load_pdf_pages(pdf, render_dpi=600)

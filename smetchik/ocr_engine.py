@@ -1,9 +1,11 @@
 """Offline deterministic local OCR engine (RapidOCR ONNX + optional Tesseract backup)."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
+import sys
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +23,35 @@ from rapidocr.ch_ppocr_rec import TextRecInput, TextRecognizer
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_MODELS_DIR = ROOT_DIR / "models"
+
+MODEL_SHA256 = {
+    "ch_PP-OCRv5_det_mobile.onnx": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
+    "eslav_PP-OCRv5_rec_mobile.onnx": "08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab",
+    "ppocrv5_eslav_dict.txt": "3e95f1581557162870cacdba5af91a4c6be2890710d395b0c3c7578e7ee5e6eb",
+    "ch_ppocr_mobile_v2.0_cls_mobile.onnx": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+    "cyr_PP-OCRv6_small_rec.onnx": "2a65cb1e61be839195045783d6d85413374232cbaa7c9713a0c163c0ebf76e53",
+    "ppocrv6_cyr_dict.txt": "db40aa52ceb112055be80c694afdf655d5d2c4f7873704524cc16a447ca913ba",
+}
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _verify_model_sha256(path: Path) -> None:
+    expected = MODEL_SHA256.get(path.name)
+    if expected is None:
+        return
+    got = _sha256_file(path)
+    if got != expected:
+        raise ValueError(
+            f"Model SHA-256 mismatch for {path.name}: expected {expected}, got {got}. "
+            "Re-run scripts/download_models.py to restore verified model files."
+        )
 
 
 @dataclass
@@ -302,6 +333,8 @@ class LocalOCREngine:
                 "Missing local OCR model files (run scripts/download_models.py once while online):\n"
                 + "\n".join(f"  - {p}" for p in missing)
             )
+        for req_path in (det_path, cls_path, rec_path, dict_path):
+            _verify_model_sha256(req_path)
 
         os.environ.setdefault("OMP_NUM_THREADS", str(num_threads))
         cv2.setNumThreads(1)
@@ -338,6 +371,8 @@ class LocalOCREngine:
         v6_rec = self.models_dir / "cyr_PP-OCRv6_small_rec.onnx"
         v6_dict = self.models_dir / "ppocrv6_cyr_dict.txt"
         if v6_rec.exists() and v6_dict.exists():
+            _verify_model_sha256(v6_rec)
+            _verify_model_sha256(v6_dict)
             rec_cfg = deepcopy(self._engine.cfg.Rec)
             if "engine_cfg" not in rec_cfg and "EngineConfig" in self._engine.cfg:
                 eng_key = getattr(rec_cfg.engine_type, "value", str(rec_cfg.engine_type))
@@ -351,6 +386,12 @@ class LocalOCREngine:
             rec_cfg.rec_img_shape = [3, 48, 640]
             self._mark_rec = TextRecognizer(rec_cfg)
             _disable_rapidocr_info_logs()
+        else:
+            print(
+                f"Warning: secondary mark recognizer files missing in {self.models_dir}; "
+                "continuing with primary PP-OCRv5 only.",
+                file=sys.stderr,
+            )
 
     @staticmethod
     def _check_tesseract() -> bool:

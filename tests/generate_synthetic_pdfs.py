@@ -1,9 +1,6 @@
 """Synthetic GOST/SPDS scanned PDF generator for offline validation (zero overfitting)."""
 from __future__ import annotations
 
-import io
-import math
-import random
 from pathlib import Path
 from typing import Any
 
