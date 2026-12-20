@@ -22,18 +22,18 @@ FILES = {
     },
     "ppocrv5_eslav_dict.txt": {
         "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/paddle/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile/ppocrv5_eslav_dict.txt",
-        "sha256": None,
+        "sha256": "3e95f1581557162870cacdba5af91a4c6be2890710d395b0c3c7578e7ee5e6eb",
     },
     "ch_ppocr_mobile_v2.0_cls_mobile.onnx": {
         "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
         "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
     },
     "cyr_PP-OCRv6_small_rec.onnx": {
-        "url": "https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/main/inference.onnx",
+        "url": "https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/38d4ce346f2308f392bda631ace4046ad977fb67/inference.onnx",
         "sha256": "2a65cb1e61be839195045783d6d85413374232cbaa7c9713a0c163c0ebf76e53",
     },
     "ppocrv6_cyr_dict.yml": {
-        "url": "https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/main/inference.yml",
+        "url": "https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/38d4ce346f2308f392bda631ace4046ad977fb67/inference.yml",
         "sha256": "37370895cba74f07da393c4f099a4f8967bb478b068cf541769ab083aae2b822",
         "extract_dict": "ppocrv6_cyr_dict.txt",
     },

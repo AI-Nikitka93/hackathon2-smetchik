@@ -32,6 +32,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--debug-dir", default=None, help="Optional directory for visual/cell debug artifacts")
     parser.add_argument("--threads", type=int, default=1, help="ONNX Runtime intra-op thread count (default: 1)")
     parser.add_argument("--dpi", type=int, default=250, help="Fallback render DPI for vector/rotated PDF pages")
+    parser.add_argument(
+        "--use-tesseract",
+        action="store_true",
+        help="Enable optional Tesseract OCR fallback (off by default for cross-machine determinism)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Print per-page progress")
     args = parser.parse_args(argv)
 
@@ -42,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         num_threads=max(1, args.threads),
         render_dpi=args.dpi,
         verbose=args.verbose,
+        use_tesseract=args.use_tesseract,
     )
 
     out_path = Path(args.output_json)
