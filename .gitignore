@@ -1,0 +1,14 @@
+_input/
+*.pdf
+.agent-work/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log
+request.json
+запрос.json
+answer_run*.json
+models/*.onnx
+models/*.txt
+models/*.yml
