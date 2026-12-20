@@ -290,7 +290,7 @@ def _normalize_mark(s: str) -> str:
     if not s or not any(ch.isalnum() for ch in s):
         return ""
     # Normalize common italic OCR substitutions in engineering marks
-    s = s.replace("Φ", "ф").replace("Ø", "ф").replace("ø", "ф")
+    s = s.replace("Φ", "ф").replace("φ", "ф").replace("ϕ", "ф").replace("Ø", "ф").replace("ø", "ф")
     s = re.sub(r"\$(?=\d)", "ф", s)
     s = re.sub(r"\bTY(?=\s+(?:BY|РБ|РФ|\d))", "ТУ", s)
     s = re.sub(r"[A-Za-zА-Яа-яЁё0-9\-]+", _unify_mixed_cyr_token, s)
@@ -365,7 +365,7 @@ def resolve_document_mark_consensus(
 
 def _is_dash_prefixed(text: str) -> tuple[bool, str]:
     t = text.strip()
-    m = re.match(r"^[-–—−•·*+]\s*([А-Яа-яЁёA-Za-z].*)$", t)
+    m = re.match(r"^[-–—−•·*+]\s*([0-9]?[А-Яа-яЁёA-Za-z].*)$", t)
     if m:
         return True, m.group(1).strip()
     m2 = re.match(r"^[-–—−•·*+]\s+(.+)$", t)

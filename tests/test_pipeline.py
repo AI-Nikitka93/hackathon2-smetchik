@@ -56,6 +56,7 @@ def test_normalize_mark_general_cleanups():
     assert _normalize_mark("___") == ""
     assert _normalize_mark("  --  ") == ""
     assert _normalize_mark("$40x3,5") == "ф40х3,5"
+    assert _normalize_mark("φ40x3,5") == "ф40х3,5"
     assert _normalize_mark("TY BY 12345") == "ТУ BY 12345"
     assert _normalize_mark("TY 2254-001") == "ТУ 2254-001"
     # Mixed-script Cyrillic tokens unify homoglyphs while pure Latin stays untouched
@@ -405,6 +406,10 @@ def test_materials_dual_values_summary_units_alnum_pos():
 
 
 def test_works_summary_bullets_paren_num_wrapped_dash():
+    from smetchik.parsers import _is_dash_prefixed
+    assert _is_dash_prefixed("-3асыпка грунта") == (True, "3асыпка грунта")
+    assert _is_dash_prefixed("-1,5") == (False, "-1,5")
+    assert _is_dash_prefixed("-5") == (False, "-5")
     rows = [
         ParsedRow([_cell("№"), _cell("Наименование работ"), _cell("Ед."), _cell("Кол.")]),
         ParsedRow([_cell("1"), _cell("Прокладка линии:"), _cell(""), _cell("")]),
