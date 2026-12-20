@@ -455,7 +455,7 @@ def test_erase_grid_lines_short_table_and_clean_text_delta():
 
 def test_pdf_loader_respects_vector_redaction(tmp_path: Path):
     import cv2
-    import fitz
+    import pymupdf as fitz
     import numpy as np
     from smetchik.pdf_loader import load_pdf_pages
 
