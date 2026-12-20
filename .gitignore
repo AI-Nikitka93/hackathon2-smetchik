@@ -13,3 +13,5 @@ models/*.onnx
 models/*.txt
 models/*.yml
 .pytest_tmp/
+HACKATHON_FORENSIC_AUDIT.md
+INDEPENDENT_ACCEPTANCE_AUDIT/

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,32 @@ from .parsers import (
 from .pdf_loader import load_pdf_pages
 from .preprocess import preprocess_page
 from .table_detector import TableRegion, detect_tables, extract_table_caption_text, extract_title_block_text
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    _atomic_write_bytes(path, text.replace("\r\n", "\n").encode("utf-8"))
 
 
 def _draw_debug_overlay(img: np.ndarray, table: TableRegion, kind: str, page_num: int) -> np.ndarray:
@@ -164,6 +192,10 @@ def run_pipeline(
     dbg = Path(debug_dir) if debug_dir else None
     if dbg is not None:
         dbg.mkdir(parents=True, exist_ok=True)
+        for pattern in ("page_*.png", "page_*_cells.json", "pipeline_summary.json"):
+            for old_file in dbg.glob(pattern):
+                if old_file.is_file():
+                    old_file.unlink(missing_ok=True)
 
     all_materials: list[dict[str, Any]] = []
     all_works: list[dict[str, Any]] = []
@@ -283,7 +315,10 @@ def run_pipeline(
                 scale = min(1.0, 1800.0 / float(max(vis.shape[:2])))
                 if scale < 1.0:
                     vis = cv2.resize(vis, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-                cv2.imwrite(str(dbg / f"page_{lp.page_num}{suffix}_{cls.kind}.png"), vis)
+                ok, encoded = cv2.imencode(".png", vis)
+                if not ok:
+                    raise RuntimeError(f"Failed to encode debug PNG for page {lp.page_num}")
+                _atomic_write_bytes(dbg / f"page_{lp.page_num}{suffix}_{cls.kind}.png", encoded.tobytes())
 
             if cls.kind not in ("materials", "works"):
                 _reset_state()
@@ -353,7 +388,8 @@ def run_pipeline(
 
             if dbg is not None:
                 raw_dump = [[c.text for c in r.cells] for r in raw_rows]
-                (dbg / f"page_{lp.page_num}{suffix}_{cls.kind}_cells.json").write_text(
+                _atomic_write_text(
+                    dbg / f"page_{lp.page_num}{suffix}_{cls.kind}_cells.json",
                     json.dumps(
                         {
                             "page": lp.page_num,
@@ -366,8 +402,8 @@ def run_pipeline(
                         },
                         ensure_ascii=False,
                         indent=2,
-                    ),
-                    encoding="utf-8",
+                    )
+                    + "\n",
                 )
 
             if cls.kind == "materials":
@@ -438,9 +474,9 @@ def run_pipeline(
     resolve_document_mark_consensus(all_materials, all_works)
     elapsed = time.perf_counter() - t0
     if dbg is not None:
-        (dbg / "pipeline_summary.json").write_text(
-            json.dumps({"elapsed_s": round(elapsed, 2), "pages": debug_log}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
+        _atomic_write_text(
+            dbg / "pipeline_summary.json",
+            json.dumps({"elapsed_s": round(elapsed, 2), "pages": debug_log}, ensure_ascii=False, indent=2) + "\n",
         )
     if verbose:
         print(f"Done in {elapsed:.2f}s: {len(all_materials)} materials, {len(all_works)} works")

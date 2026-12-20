@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = ROOT / "models"
+MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+EXTRACTED_SHA256 = {
+    "ppocrv6_cyr_dict.txt": "db40aa52ceb112055be80c694afdf655d5d2c4f7873704524cc16a447ca913ba",
+}
 
 FILES = {
     "ch_PP-OCRv5_det_mobile.onnx": {
@@ -65,8 +71,35 @@ def _extract_dict_from_yml(yml_path: Path, out_dict: Path) -> None:
             break
     if not chars:
         raise ValueError(f"Failed to parse character_dict from {yml_path}")
-    out_dict.write_text("\n".join(chars) + "\n", encoding="utf-8")
-    print(f"[OK]   {out_dict.name} ({len(chars)} chars extracted from {yml_path.name})")
+    content = "\n".join(chars) + "\n"
+    expected_sha = EXTRACTED_SHA256.get(out_dict.name)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=out_dict.parent,
+            prefix=f".{out_dict.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(content)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        if expected_sha is not None:
+            got = sha256_file(tmp_path)
+            if got != expected_sha:
+                raise ValueError(
+                    f"SHA256 mismatch for extracted {out_dict.name}: expected {expected_sha}, got {got}"
+                )
+        os.replace(tmp_path, out_dict)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+    print(f"[OK]   {out_dict.name} ({len(chars)} chars extracted from {yml_path.name}, SHA256 verified)")
 
 
 def sha256_file(path: Path) -> str:
@@ -77,16 +110,32 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def copy_bundled_cls(dest: Path) -> bool:
+def copy_bundled_cls(dest: Path, expected_sha: str | None) -> bool:
+    tmp_path: Path | None = None
     try:
         import rapidocr
         src = Path(rapidocr.__file__).resolve().parent / "models" / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"
-        if src.exists():
-            shutil.copy2(src, dest)
-            return True
-    except Exception:
-        pass
-    return False
+        if not src.exists():
+            return False
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+        shutil.copy2(src, tmp_path)
+        if expected_sha is not None and sha256_file(tmp_path) != expected_sha:
+            return False
+        os.replace(tmp_path, dest)
+        tmp_path = None
+        return True
+    except (ImportError, OSError):
+        return False
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -98,27 +147,57 @@ def main() -> int:
                 print(f"[SKIP] {name} already present and verified ({dest.stat().st_size} bytes)")
                 if "extract_dict" in info:
                     out_dict = MODELS_DIR / info["extract_dict"]
-                    if not out_dict.exists() or out_dict.stat().st_size == 0:
+                    expected_dict_sha = EXTRACTED_SHA256.get(out_dict.name)
+                    if (
+                        not out_dict.exists()
+                        or out_dict.stat().st_size == 0
+                        or (expected_dict_sha is not None and sha256_file(out_dict) != expected_dict_sha)
+                    ):
                         _extract_dict_from_yml(dest, out_dict)
                 continue
-        if name == "ch_ppocr_mobile_v2.0_cls_mobile.onnx" and copy_bundled_cls(dest):
-            if info["sha256"] is None or sha256_file(dest) == info["sha256"]:
-                print(f"[COPY] {name} copied from rapidocr bundle ({dest.stat().st_size} bytes)")
-                continue
+        if name == "ch_ppocr_mobile_v2.0_cls_mobile.onnx" and copy_bundled_cls(dest, info["sha256"]):
+            print(f"[COPY] {name} copied from rapidocr bundle ({dest.stat().st_size} bytes, SHA256 verified)")
+            continue
         print(f"[DOWN] {name} <- {info['url']}")
+        # ModelScope CDN rejects empty/default Python-urllib user-agents
         req = urllib.request.Request(info["url"], headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
-            shutil.copyfileobj(resp, out)
-        size = dest.stat().st_size
-        if info["sha256"] is not None:
-            got = sha256_file(dest)
-            if got != info["sha256"]:
-                dest.unlink(missing_ok=True)
-                print(f"[FAIL] SHA256 mismatch for {name}: expected {info['sha256']}, got {got}", file=sys.stderr)
-                return 1
-            print(f"[OK]   {name} ({size} bytes, SHA256 verified)")
-        else:
-            print(f"[OK]   {name} ({size} bytes)")
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=dest.parent,
+                prefix=f".{dest.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                total = 0
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    while True:
+                        chunk = resp.read(1 << 20)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > MAX_DOWNLOAD_BYTES:
+                            raise ValueError(f"Download exceeded {MAX_DOWNLOAD_BYTES} bytes for {name}")
+                        tmp.write(chunk)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            size = tmp_path.stat().st_size
+            if info["sha256"] is not None:
+                got = sha256_file(tmp_path)
+                if got != info["sha256"]:
+                    print(f"[FAIL] SHA256 mismatch for {name}: expected {info['sha256']}, got {got}", file=sys.stderr)
+                    return 1
+            os.replace(tmp_path, dest)
+            tmp_path = None
+            if info["sha256"] is not None:
+                print(f"[OK]   {name} ({size} bytes, SHA256 verified)")
+            else:
+                print(f"[OK]   {name} ({size} bytes)")
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
         if "extract_dict" in info:
             _extract_dict_from_yml(dest, MODELS_DIR / info["extract_dict"])
     return 0
