@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from .parsers import (
 )
 from .pdf_loader import load_pdf_pages
 from .preprocess import preprocess_page
-from .table_detector import TableRegion, detect_tables, extract_title_block_text
+from .table_detector import TableRegion, detect_tables, extract_table_caption_text, extract_title_block_text
 
 
 def _draw_debug_overlay(img: np.ndarray, table: TableRegion, kind: str, page_num: int) -> np.ndarray:
@@ -130,16 +131,34 @@ def _extract_table_rows_fast(
     return rows
 
 
+def _extract_header_texts(
+    hdr_boxes: list[OCRBox],
+    table: TableRegion,
+    n_hdr_probe: int,
+) -> list[list[str]]:
+    """Bucket header-probe OCR boxes into [row][col] text lists for rows < n_hdr_probe."""
+    hdr_table = TableRegion(
+        bbox=(table.col_cuts[0], table.row_cuts[0], table.col_cuts[-1], table.row_cuts[n_hdr_probe]),
+        col_cuts=table.col_cuts,
+        row_cuts=table.row_cuts[: n_hdr_probe + 1],
+        page_width=table.page_width,
+        page_height=table.page_height,
+    )
+    grid = _assign_boxes_to_grid(hdr_boxes, hdr_table, offset_x=table.col_cuts[0], offset_y=table.row_cuts[0])
+    return [[_bucket_to_text_score(cell_boxes)[0] for cell_boxes in row_cells] for row_cells in grid]
+
+
 def run_pipeline(
     pdf_path: str | Path,
     models_dir: str | Path = DEFAULT_MODELS_DIR,
     debug_dir: str | Path | None = None,
-    num_threads: int = 2,
+    num_threads: int = 1,
     render_dpi: int = 250,
     verbose: bool = False,
+    use_tesseract: bool = False,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    ocr = LocalOCREngine(models_dir=models_dir, num_threads=num_threads)
+    ocr = LocalOCREngine(models_dir=models_dir, num_threads=num_threads, use_tesseract=use_tesseract)
     pages = load_pdf_pages(pdf_path, render_dpi=render_dpi)
 
     dbg = Path(debug_dir) if debug_dir else None
@@ -158,9 +177,26 @@ def run_pipeline(
     in_required_materials = False
     carry_works_refs: list[dict[str, Any]] = []
     pending_parent_no_qty = False
+    pending_dash_subitem: str | None = None
 
-    carry_material: dict[str, Any] | None = None
-    prev_carry_emitted = False
+    carry_materials_group: list[dict[str, Any]] = []
+    prev_carry_emitted_count = 0
+
+    def _reset_state() -> None:
+        nonlocal prev_kind, prev_n_cols, prev_widths_ratio, prev_col_roles
+        nonlocal active_work_parent, in_required_materials, carry_works_refs
+        nonlocal pending_parent_no_qty, pending_dash_subitem, carry_materials_group, prev_carry_emitted_count
+        prev_kind = None
+        prev_n_cols = None
+        prev_widths_ratio = None
+        prev_col_roles = None
+        active_work_parent = None
+        in_required_materials = False
+        carry_works_refs = []
+        pending_parent_no_qty = False
+        pending_dash_subitem = None
+        carry_materials_group = []
+        prev_carry_emitted_count = 0
 
     def _is_emittable_material(item: dict[str, Any] | None) -> bool:
         return bool(
@@ -193,189 +229,210 @@ def run_pipeline(
         }
 
         if not tables:
-            prev_kind = None
-            prev_n_cols = None
-            prev_widths_ratio = None
-            prev_col_roles = None
-            active_work_parent = None
-            in_required_materials = False
-            carry_works_refs = []
-            pending_parent_no_qty = False
-            carry_material = None
-            prev_carry_emitted = False
+            _reset_state()
             if verbose:
                 print(f"[P{lp.page_num}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} no table ({time.perf_counter()-pt0:.2f}s)")
             debug_log.append(page_info)
             continue
 
-        table = tables[0]
-        total_w = float(max(1, table.col_cuts[-1] - table.col_cuts[0]))
-        widths_ratio = [(b - a) / total_w for a, b in zip(table.col_cuts[:-1], table.col_cuts[1:])]
-
-        # Single fast full-table OCR pass first (un-refined) for classification + headers
-        raw_rows = _extract_table_rows_fast(img, table, ocr, mode_by_col=None)
-        hdr_texts = [[c.text for c in r.cells] for r in raw_rows[:3]]
         tb_text = extract_title_block_text(img, ocr.detect_and_recognize)
+        has_tb_kind_hint = bool(re.search(r"специфик|ведомост", tb_text, re.IGNORECASE))
+        page_extracted_total = 0
 
-        cls = classify_table(
-            header_texts=hdr_texts,
-            title_block_text=tb_text,
-            n_cols=table.n_cols,
-            col_widths_ratio=widths_ratio,
-            prev_kind=prev_kind,
-            prev_n_cols=prev_n_cols,
-            prev_widths_ratio=prev_widths_ratio,
-        )
+        for t_idx, table in enumerate(tables):
+            suffix = f"_t{t_idx}" if len(tables) > 1 else ""
+            total_w = float(max(1, table.col_cuts[-1] - table.col_cuts[0]))
+            widths_ratio = [(b - a) / total_w for a, b in zip(table.col_cuts[:-1], table.col_cuts[1:])]
 
-        page_info["class"] = cls.kind
-        page_info["reason"] = cls.reason
-        page_info["shape"] = [table.n_rows, table.n_cols]
-        page_info["header_rows"] = cls.header_rows
-        page_info["title_block"] = tb_text[:200]
+            # P1-C: probe only top rows before running full-table OCR
+            n_hdr_probe = min(3, table.n_rows)
+            hdr_crop = img[table.row_cuts[0]:table.row_cuts[n_hdr_probe], table.col_cuts[0]:table.col_cuts[-1]]
+            hdr_boxes = ocr.detect_and_recognize(hdr_crop, pad=16, erase_lines=True)
+            hdr_texts = _extract_header_texts(hdr_boxes, table, n_hdr_probe)
+            caption_text = (
+                ""
+                if (has_tb_kind_hint and len(tables) == 1)
+                else extract_table_caption_text(img, table, ocr.detect_and_recognize)
+            )
 
-        if dbg is not None:
-            vis = _draw_debug_overlay(img, table, cls.kind, lp.page_num)
-            scale = min(1.0, 1800.0 / float(max(vis.shape[:2])))
-            if scale < 1.0:
-                vis = cv2.resize(vis, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            cv2.imwrite(str(dbg / f"page_{lp.page_num}_{cls.kind}.png"), vis)
+            cls = classify_table(
+                header_texts=hdr_texts,
+                title_block_text=tb_text,
+                n_cols=table.n_cols,
+                col_widths_ratio=widths_ratio,
+                prev_kind=prev_kind,
+                prev_n_cols=prev_n_cols,
+                prev_widths_ratio=prev_widths_ratio,
+                caption_text=caption_text,
+            )
 
-        if cls.kind not in ("materials", "works"):
-            prev_kind = None
-            prev_n_cols = None
-            prev_widths_ratio = None
-            prev_col_roles = None
-            active_work_parent = None
-            in_required_materials = False
-            carry_works_refs = []
-            pending_parent_no_qty = False
-            carry_material = None
-            prev_carry_emitted = False
+            t_info: dict[str, Any] = {
+                "class": cls.kind,
+                "reason": cls.reason,
+                "shape": [table.n_rows, table.n_cols],
+                "header_rows": cls.header_rows,
+                "title_block": tb_text[:200],
+            }
+            if t_idx == 0:
+                page_info.update(t_info)
+            if len(tables) > 1:
+                page_info.setdefault("tables", []).append(t_info)
+
+            if dbg is not None:
+                vis = _draw_debug_overlay(img, table, cls.kind, lp.page_num)
+                scale = min(1.0, 1800.0 / float(max(vis.shape[:2])))
+                if scale < 1.0:
+                    vis = cv2.resize(vis, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                cv2.imwrite(str(dbg / f"page_{lp.page_num}{suffix}_{cls.kind}.png"), vis)
+
+            if cls.kind not in ("materials", "works"):
+                _reset_state()
+                if verbose:
+                    print(
+                        f"[P{lp.page_num}{suffix}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
+                        f"{table.n_rows}x{table.n_cols} -> IGNORE ({cls.reason}) ({time.perf_counter()-pt0:.2f}s)"
+                    )
+                continue
+
+            # Accepted table: run full-table OCR pass once
+            raw_rows = _extract_table_rows_fast(img, table, ocr, mode_by_col=None)
+
+            # Map column roles dynamically (do not let data rows pollute headerless continuations)
+            hdr_slice = hdr_texts[: cls.header_rows] if cls.header_rows > 0 else []
+            if cls.kind == "materials":
+                if cls.header_rows == 0 and prev_kind == "materials" and prev_col_roles:
+                    col_roles = prev_col_roles
+                else:
+                    col_roles = map_materials_columns(hdr_slice, table.n_cols)
+                mode_by_col = {
+                    col_roles.get("pos", 0): "pos",
+                    col_roles.get("name", 1): "text",
+                    col_roles.get("mark", 2): "mark",
+                    col_roles.get("unit", 5): "unit",
+                    col_roles.get("qty", 6): "numeric",
+                }
+            else:
+                if cls.header_rows == 0 and prev_kind == "works" and prev_col_roles:
+                    col_roles = prev_col_roles
+                else:
+                    col_roles = map_works_columns(hdr_slice, table.n_cols)
+                mode_by_col = {
+                    col_roles.get("num", 0): "pos",
+                    col_roles.get("name", 1): "text",
+                    col_roles.get("unit", 2): "unit",
+                    col_roles.get("qty", 3): "numeric",
+                }
+
+            # Refine only suspect/missing cells in place (no duplicate full-table OCR!)
+            for r_idx, row in enumerate(raw_rows):
+                if r_idx < cls.header_rows:
+                    continue
+                for c_idx, cell in enumerate(row.cells):
+                    if c_idx not in mode_by_col:
+                        continue
+                    mode = mode_by_col[c_idx]
+                    if cell.alignment["has_ink"] >= 0.5:
+                        if not cell.text or mode in ("numeric", "unit") or (mode == "mark" and cell.score < 0.78):
+                            crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                            cell.text, cell.score = ocr.refine_cell(crop, cell.text, cell.score, mode=mode)
+                        if mode == "mark" and cell.text:
+                            crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                            cell.text, cell.score = ocr.refine_mark_with_secondary(crop, cell.text, cell.score)
+                        elif (
+                            cls.kind == "works"
+                            and mode == "text"
+                            and cell.alignment.get("left_gap", 0.0) > 0.18
+                            and not cell.text.lstrip().startswith(("-", "–", "—", "−"))
+                        ):
+                            # Recover faint leading dash on indented sub-items clipped by full-table DBNet
+                            crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                            inner = _pad_white(_trim_cell_borders(crop, margin=3), 6)
+                            rt, rs = ocr.recognize_line(inner)
+                            if rt and rs >= 0.60 and rt.lstrip().startswith(("-", "–", "—", "−")):
+                                cell.text = "- " + cell.text.lstrip()
+
+            if dbg is not None:
+                raw_dump = [[c.text for c in r.cells] for r in raw_rows]
+                (dbg / f"page_{lp.page_num}{suffix}_{cls.kind}_cells.json").write_text(
+                    json.dumps(
+                        {
+                            "page": lp.page_num,
+                            "table_index": t_idx,
+                            "kind": cls.kind,
+                            "reason": cls.reason,
+                            "header_rows": cls.header_rows,
+                            "col_roles": col_roles,
+                            "rows": raw_dump,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+
+            if cls.kind == "materials":
+                had_carry = prev_kind == "materials" and bool(carry_materials_group)
+                prev_emitted_before = prev_carry_emitted_count
+                mats, carry_materials_group = parse_materials_table(
+                    raw_rows,
+                    lp.page_num,
+                    col_roles,
+                    cls.header_rows,
+                    carry_over_items=carry_materials_group if had_carry else None,
+                    return_group=True,
+                )
+                if had_carry and prev_emitted_before > 0 and len(all_materials) >= prev_emitted_before:
+                    del all_materials[-prev_emitted_before:]
+                all_materials.extend(mats)
+                prev_carry_emitted_count = sum(1 for it in carry_materials_group if _is_emittable_material(it))
+                extracted_count = len(mats) - (prev_emitted_before if had_carry else 0)
+            else:
+                carry_materials_group = []
+                prev_carry_emitted_count = 0
+                if prev_kind != "works":
+                    active_work_parent = None
+                    in_required_materials = False
+                    carry_works_refs = []
+                    pending_parent_no_qty = False
+                    pending_dash_subitem = None
+                (
+                    wrks,
+                    active_work_parent,
+                    in_required_materials,
+                    carry_works_refs,
+                    pending_parent_no_qty,
+                    pending_dash_subitem,
+                ) = parse_works_table(
+                    raw_rows,
+                    lp.page_num,
+                    col_roles,
+                    cls.header_rows,
+                    parent_work=active_work_parent,
+                    in_required_materials=in_required_materials,
+                    carry_over_works=carry_works_refs,
+                    pending_parent_no_qty=pending_parent_no_qty,
+                    pending_dash_subitem=pending_dash_subitem,
+                    return_dash=True,
+                )
+                all_works.extend(wrks)
+                extracted_count = len(wrks)
+
+            t_info["extracted"] = extracted_count
+            page_extracted_total += extracted_count
+            page_info["extracted"] = page_extracted_total
+
+            prev_kind = cls.kind
+            prev_n_cols = table.n_cols
+            prev_widths_ratio = widths_ratio
+            prev_col_roles = col_roles
+
             if verbose:
                 print(
-                    f"[P{lp.page_num}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
-                    f"{table.n_rows}x{table.n_cols} -> IGNORE ({cls.reason}) ({time.perf_counter()-pt0:.2f}s)"
+                    f"[P{lp.page_num}{suffix}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
+                    f"{table.n_rows}x{table.n_cols} -> {cls.kind.upper()} ({extracted_count} rows) "
+                    f"({time.perf_counter()-pt0:.2f}s)"
                 )
-            debug_log.append(page_info)
-            continue
 
-        # Map column roles dynamically
-        hdr_slice = hdr_texts[: max(1, cls.header_rows)]
-        if cls.kind == "materials":
-            col_roles = map_materials_columns(hdr_slice, table.n_cols)
-            if cls.header_rows == 0 and prev_kind == "materials" and prev_col_roles:
-                col_roles = prev_col_roles
-            mode_by_col = {
-                col_roles.get("pos", 0): "pos",
-                col_roles.get("name", 1): "text",
-                col_roles.get("mark", 2): "mark",
-                col_roles.get("unit", 5): "unit",
-                col_roles.get("qty", 6): "numeric",
-            }
-        else:
-            col_roles = map_works_columns(hdr_slice, table.n_cols)
-            if cls.header_rows == 0 and prev_kind == "works" and prev_col_roles:
-                col_roles = prev_col_roles
-            mode_by_col = {
-                col_roles.get("num", 0): "pos",
-                col_roles.get("name", 1): "text",
-                col_roles.get("unit", 2): "unit",
-                col_roles.get("qty", 3): "numeric",
-            }
-
-        # Refine only suspect/missing cells in place (no duplicate full-table OCR!)
-        for r_idx, row in enumerate(raw_rows):
-            if r_idx < cls.header_rows:
-                continue
-            for c_idx, cell in enumerate(row.cells):
-                if c_idx not in mode_by_col:
-                    continue
-                mode = mode_by_col[c_idx]
-                if cell.alignment["has_ink"] >= 0.5:
-                    if not cell.text or mode in ("numeric", "unit") or (mode == "mark" and cell.score < 0.78):
-                        crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                        cell.text, cell.score = ocr.refine_cell(crop, cell.text, cell.score, mode=mode)
-                    if mode == "mark" and cell.text:
-                        crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                        cell.text, cell.score = ocr.refine_mark_with_secondary(crop, cell.text, cell.score)
-                    elif (
-                        cls.kind == "works"
-                        and mode == "text"
-                        and cell.alignment.get("left_gap", 0.0) > 0.18
-                        and not cell.text.lstrip().startswith(("-", "–", "—", "−"))
-                    ):
-                        # Recover faint leading dash on indented sub-items clipped by full-table DBNet
-                        crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                        inner = _pad_white(_trim_cell_borders(crop, margin=3), 6)
-                        rt, rs = ocr.recognize_line(inner)
-                        if rt and rs >= 0.60 and rt.lstrip().startswith(("-", "–", "—", "−")):
-                            cell.text = "- " + cell.text.lstrip()
-
-        if dbg is not None:
-            raw_dump = [[c.text for c in r.cells] for r in raw_rows]
-            (dbg / f"page_{lp.page_num}_{cls.kind}_cells.json").write_text(
-                json.dumps(
-                    {
-                        "page": lp.page_num,
-                        "kind": cls.kind,
-                        "reason": cls.reason,
-                        "header_rows": cls.header_rows,
-                        "col_roles": col_roles,
-                        "rows": raw_dump,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-
-        if cls.kind == "materials":
-            had_carry = prev_kind == "materials" and carry_material is not None
-            prev_carry_emitted_before = prev_carry_emitted
-            mats, carry_material = parse_materials_table(
-                raw_rows,
-                lp.page_num,
-                col_roles,
-                cls.header_rows,
-                carry_over_item=carry_material if had_carry else None,
-            )
-            if had_carry and prev_carry_emitted_before and all_materials:
-                all_materials.pop()
-            all_materials.extend(mats)
-            prev_carry_emitted = _is_emittable_material(carry_material)
-            page_info["extracted"] = len(mats) - (1 if (had_carry and prev_carry_emitted_before) else 0)
-        else:
-            carry_material = None
-            prev_carry_emitted = False
-            if prev_kind != "works":
-                active_work_parent = None
-                in_required_materials = False
-                carry_works_refs = []
-                pending_parent_no_qty = False
-            wrks, active_work_parent, in_required_materials, carry_works_refs, pending_parent_no_qty = parse_works_table(
-                raw_rows,
-                lp.page_num,
-                col_roles,
-                cls.header_rows,
-                parent_work=active_work_parent,
-                in_required_materials=in_required_materials,
-                carry_over_works=carry_works_refs,
-                pending_parent_no_qty=pending_parent_no_qty,
-            )
-            all_works.extend(wrks)
-            page_info["extracted"] = len(wrks)
-
-        prev_kind = cls.kind
-        prev_n_cols = table.n_cols
-        prev_widths_ratio = widths_ratio
-        prev_col_roles = col_roles
-
-        if verbose:
-            print(
-                f"[P{lp.page_num}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
-                f"{table.n_rows}x{table.n_cols} -> {cls.kind.upper()} ({page_info['extracted']} rows) "
-                f"({time.perf_counter()-pt0:.2f}s)"
-            )
         debug_log.append(page_info)
 
     resolve_document_mark_consensus(all_materials, all_works)

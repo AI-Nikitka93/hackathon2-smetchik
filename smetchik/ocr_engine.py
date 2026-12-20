@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ except ImportError:  # pragma: no cover
     pytesseract = None
 
 from rapidocr import RapidOCR
+from rapidocr.ch_ppocr_rec import TextRecInput, TextRecognizer
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_MODELS_DIR = ROOT_DIR / "models"
@@ -138,48 +140,91 @@ def _normalize_contrast(gray: np.ndarray) -> np.ndarray:
     return np.clip(norm, 0, 255).astype(np.uint8)
 
 
-def _detect_superscript_digit(inner_bgr: np.ndarray, tess_ok: bool) -> str | None:
-    """Detect geometric superscript '2' or '3' to the right of a base 'м' in a unit cell."""
-    if not tess_ok or pytesseract is None:
+def _classify_sup_crop(
+    crop_gray: np.ndarray,
+    tess_ok: bool,
+    recognize_fn=None,
+    min_score: float = 0.65,
+) -> str | None:
+    if crop_gray.size == 0:
+        return None
+    padded_g = _pad_white(cv2.resize(crop_gray, None, fx=4.0, fy=4.0, interpolation=cv2.INTER_CUBIC), 16)
+    if recognize_fn is not None:
+        rt, rs = recognize_fn(cv2.cvtColor(padded_g, cv2.COLOR_GRAY2BGR))
+        rt_s = str(rt).strip()
+        m_sup = re.fullmatch(r"[1lI|/\\]?([23])", rt_s)
+        if m_sup and float(rs) >= min_score:
+            return m_sup.group(1)
+    if tess_ok and pytesseract is not None:
+        try:
+            txt = pytesseract.image_to_string(
+                padded_g, config="--psm 10 -c tessedit_char_whitelist=23"
+            ).strip()
+            if txt in ("2", "3"):
+                return txt
+        except (RuntimeError, OSError):
+            return None
+    return None
+
+
+def _detect_superscript_digit(inner_bgr: np.ndarray, tess_ok: bool, recognize_fn=None) -> str | None:
+    """Detect geometric superscript '2' or '3' to the right of a base 'м' in a unit cell.
+
+    Works purely offline via isolated connected-component RapidOCR recognition (no Tesseract
+    required), with an optional Tesseract fallback when ``tess_ok`` is True. Also handles
+    italic touching superscripts where the right leg of 'м' meets the raised digit.
+    """
+    if recognize_fn is None and (not tess_ok or pytesseract is None):
         return None
     gray = cv2.cvtColor(inner_bgr, cv2.COLOR_BGR2GRAY) if inner_bgr.ndim == 3 else inner_bgr
     _, bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    num, _, stats, centroids = cv2.connectedComponentsWithStats(bw, connectivity=8)
+    num, labels, stats, centroids = cv2.connectedComponentsWithStats(bw, connectivity=8)
     comps = []
     for i in range(1, num):
         x, y, w, h, area = stats[i]
         if area < 8 or h < 4 or w < 3:
             continue
-        comps.append((x, y, w, h, area, centroids[i][1]))
-    if len(comps) < 2:
+        comps.append((i, int(x), int(y), int(w), int(h), int(area), float(centroids[i][1])))
+    if not comps:
         return None
-    comps.sort(key=lambda c: c[0])
-    main = max(comps, key=lambda c: c[4])
-    mx, my, mw, mh, marea, _ = main
+    main = max(comps, key=lambda c: c[5])
+    _, mx, my, mw, mh, marea, _ = main
+
+    # Case A: Detached superscript component to the upper-right of the main glyph
     sup_cands = [
         c for c in comps
-        if c[0] >= mx + mw * 0.55
-        and c[3] <= mh * 0.72
-        and (c[1] + c[3] * 0.5) <= my + mh * 0.55
-        and 10 <= c[4] <= marea * 0.7
+        if c[1] >= mx + mw * 0.55
+        and c[4] <= mh * 0.72
+        and (c[2] + c[4] * 0.5) <= my + mh * 0.55
+        and 10 <= c[5] <= marea * 0.70
     ]
-    if not sup_cands:
-        return None
-    sx, sy, sw, sh, _, _ = sup_cands[0]
-    pad = max(4, sh // 3)
-    crop = gray[max(0, sy - pad):min(gray.shape[0], sy + sh + pad),
-                max(0, sx - pad):min(gray.shape[1], sx + sw + pad)]
-    if crop.size == 0:
-        return None
-    padded = _pad_white(cv2.resize(crop, None, fx=4.0, fy=4.0, interpolation=cv2.INTER_CUBIC), 16)
-    try:
-        txt = pytesseract.image_to_string(
-            padded, config="--psm 10 -c tessedit_char_whitelist=23"
-        ).strip()
-        if txt in ("2", "3"):
-            return txt
-    except (RuntimeError, OSError):
-        return None
+    if sup_cands:
+        ci, sx, sy, sw, sh, _, _ = sup_cands[0]
+        # Isolate ONLY the superscript component on clean white background (no adjacent '/' bleed)
+        mask = labels[sy:sy + sh, sx:sx + sw] == ci
+        iso = np.full((sh, sw), 255, dtype=np.uint8)
+        iso[mask] = gray[sy:sy + sh, sx:sx + sw][mask]
+        res = _classify_sup_crop(iso, tess_ok, recognize_fn=recognize_fn, min_score=0.65)
+        if res in ("2", "3"):
+            return res
+
+    # Case B: Touching italic superscript (1 connected component with upper-right overhang)
+    if not sup_cands and mw >= 14 and mh >= 12 and mw / float(mh) >= 1.12:
+        low_y1 = my + int(mh * 0.68)
+        lower_band = bw[low_y1:my + mh, mx:mx + mw]
+        ink_cols = np.where(np.any(lower_band > 0, axis=0))[0]
+        if len(ink_cols) > 0:
+            x_leg = int(ink_cols.max())
+            # Include 1px of the leg-superscript junction so the left curve of 2/3 is not clipped
+            ov_x1 = max(mx, mx + x_leg - 1)
+            ov_x2 = mx + mw
+            ov_y1 = my
+            ov_y2 = low_y1
+            if (ov_x2 - ov_x1) >= 4 and int((bw[ov_y1:ov_y2, ov_x1:ov_x2] > 0).sum()) >= 10:
+                ov_crop = gray[ov_y1:ov_y2, ov_x1:ov_x2]
+                res = _classify_sup_crop(ov_crop, tess_ok, recognize_fn=recognize_fn, min_score=0.60)
+                if res in ("2", "3"):
+                    return res
     return None
 
 
@@ -215,8 +260,10 @@ def _erase_grid_lines(bgr: np.ndarray) -> np.ndarray:
     bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 10)
     bw_h = cv2.dilate(bw, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)), iterations=1)
     bw_v = cv2.dilate(bw, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1)), iterations=1)
-    hk = cv2.getStructuringElement(cv2.MORPH_RECT, (max(30, w // 45), 1))
-    vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(30, h // 45)))
+    h_len = max(40, min(140, w // 25))
+    v_len = max(45, min(140, h // 10))
+    hk = cv2.getStructuringElement(cv2.MORPH_RECT, (h_len, 1))
+    vk = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_len))
     h_mask = cv2.morphologyEx(bw_h, cv2.MORPH_OPEN, hk)
     v_mask = cv2.morphologyEx(bw_v, cv2.MORPH_OPEN, vk)
     h_mask = cv2.morphologyEx(h_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (25, 3)))
@@ -236,7 +283,12 @@ class LocalOCREngine:
     than per-cell DBNet!) with targeted per-cell fallback for missed/ambiguous cells.
     """
 
-    def __init__(self, models_dir: str | Path = DEFAULT_MODELS_DIR, num_threads: int = 2) -> None:
+    def __init__(
+        self,
+        models_dir: str | Path = DEFAULT_MODELS_DIR,
+        num_threads: int = 1,
+        use_tesseract: bool = False,
+    ) -> None:
         _disable_rapidocr_info_logs()
         self.models_dir = Path(models_dir)
         det_path = self.models_dir / "ch_PP-OCRv5_det_mobile.onnx"
@@ -260,12 +312,15 @@ class LocalOCREngine:
         # Single RapidOCR instance for det / cls / rec / full pipelines
         self._engine = RapidOCR(
             params={
+                "Global.log_level": "error",
                 "Global.use_det": True,
                 "Global.use_cls": False,
                 "Global.use_rec": True,
                 "Global.text_score": 0.25,
+                "Global.max_side_len": 3600,
                 "Det.model_path": str(det_path),
-                "Det.limit_side_len": 2200,
+                "Det.limit_type": "max",
+                "Det.limit_side_len": 3600,
                 "Det.box_thresh": 0.45,
                 "Det.unclip_ratio": 1.6,
                 "Cls.model_path": str(cls_path),
@@ -274,27 +329,21 @@ class LocalOCREngine:
                 **common_ort,
             }
         )
-        self._tess_ok = self._check_tesseract()
+        _disable_rapidocr_info_logs()
+        self._tess_ok = self._check_tesseract() if use_tesseract else False
         # Optional secondary Cyrillic recognizer (metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx)
         # used strictly for high-precision engineering mark refinement (~10ms/cell).
-        self._mark_rec = None
+        # Build TextRecognizer directly to avoid loading duplicate det/cls ONNX sessions.
+        self._mark_rec: TextRecognizer | None = None
         v6_rec = self.models_dir / "cyr_PP-OCRv6_small_rec.onnx"
         v6_dict = self.models_dir / "ppocrv6_cyr_dict.txt"
         if v6_rec.exists() and v6_dict.exists():
-            self._mark_rec = RapidOCR(
-                params={
-                    "Global.use_det": False,
-                    "Global.use_cls": False,
-                    "Global.use_rec": True,
-                    "Global.text_score": 0.1,
-                    "Det.model_path": str(det_path),
-                    "Cls.model_path": str(cls_path),
-                    "Rec.model_path": str(v6_rec),
-                    "Rec.rec_keys_path": str(v6_dict),
-                    "Rec.rec_img_shape": [3, 48, 640],
-                    **common_ort,
-                }
-            )
+            rec_cfg = deepcopy(self._engine.cfg.Rec)
+            rec_cfg.model_path = str(v6_rec)
+            rec_cfg.rec_keys_path = str(v6_dict)
+            rec_cfg.rec_img_shape = [3, 48, 640]
+            self._mark_rec = TextRecognizer(rec_cfg)
+            _disable_rapidocr_info_logs()
 
     @staticmethod
     def _check_tesseract() -> bool:
@@ -330,13 +379,23 @@ class LocalOCREngine:
 
     def detect_and_recognize(self, img: np.ndarray, pad: int = 16, erase_lines: bool = False) -> list[OCRBox]:
         src = _erase_grid_lines(_ensure_bgr(img)) if erase_lines else _ensure_bgr(img)
+        scale = 1.0
+        # Upscale full tables modestly so thin italic CAD glyphs stay crisp for DBNet
+        # without ever exploding thin single-cell/header strips to dozens of megapixels.
+        sh, sw = src.shape[:2]
+        if erase_lines and min(sh, sw) >= 400 and min(sh, sw) < 2200:
+            scale = min(1.8, 2200.0 / float(min(sh, sw)), 3600.0 / float(max(sh, sw)))
+            if scale > 1.05:
+                src = cv2.resize(src, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
+            else:
+                scale = 1.0
         bgr = _pad_white(src, pad) if pad > 0 else src
         res = self._engine(bgr, use_det=True, use_cls=False, use_rec=True)
         if res is None or res.boxes is None or res.txts is None:
             return []
         out: list[OCRBox] = []
         for box, txt, score in zip(res.boxes, res.txts, res.scores):
-            b = np.asarray(box, dtype=np.float32) - float(pad)
+            b = (np.asarray(box, dtype=np.float32) - float(pad)) / float(scale)
             t = str(txt).strip()
             if t:
                 out.append(OCRBox(box=b, text=t, score=float(score)))
@@ -379,17 +438,35 @@ class LocalOCREngine:
                 return ("", 0.0)
             x1, y1, x2, y2 = bbox
             bw, bh = x2 - x1, y2 - y1
-            if bw < 2 or bh < 2 or (bw / max(1, bh) > 18.0 and bh < 10):
+            if bw < 2 or bh < 2 or (bw / max(1, bh) > 12.0 and bh < 14):
                 return ("", 0.0)
+            tight_gray = gray[y1:y2, x1:x2]
+            ink_pixels = int((tight_gray < 195).sum())
             tight = _pad_white(_upscale_to_min_h(bgr[y1:y2, x1:x2], target_h=48, max_scale=3.5), 10)
             t, s = self.recognize_line(tight)
             if t and s >= 0.40:
                 initial_text, initial_score = t, s
             elif bh >= 36:
-                boxes = self.detect_and_recognize(_upscale_to_min_h(bgr, target_h=72, max_scale=2.5), pad=18)
-                if boxes:
-                    initial_text = " ".join(b.text for b in boxes).strip()
-                    initial_score = float(np.mean([b.score for b in boxes]))
+                if mode == "mark":
+                    if ink_pixels < 40:
+                        return ("", 0.0)
+                    num_c, _, stats_c, _ = cv2.connectedComponentsWithStats(
+                        (tight_gray < 195).astype(np.uint8), connectivity=8
+                    )
+                    valid_comps = 0
+                    for ci in range(1, num_c):
+                        cw_c = int(stats_c[ci, cv2.CC_STAT_WIDTH])
+                        ch_c = int(stats_c[ci, cv2.CC_STAT_HEIGHT])
+                        area_c = int(stats_c[ci, cv2.CC_STAT_AREA])
+                        if ch_c >= 8 and area_c >= 10 and (cw_c / max(1, ch_c)) < 8.0:
+                            valid_comps += 1
+                    if valid_comps < 2:
+                        return ("", 0.0)
+                if ink_pixels >= 30:
+                    boxes = self.detect_and_recognize(_upscale_to_min_h(bgr, target_h=72, max_scale=2.5), pad=18)
+                    if boxes:
+                        initial_text = " ".join(b.text for b in boxes).strip()
+                        initial_score = float(np.mean([b.score for b in boxes]))
 
         if not initial_text:
             if mode in ("numeric", "unit"):
@@ -408,8 +485,23 @@ class LocalOCREngine:
 
         elif mode == "unit":
             base_check = re.sub(r"[^A-Za-zА-Яа-яЁё0-9]+", "", initial_text).lower()
-            if base_check in ("м", "m") and "/" not in initial_text:
-                # Tight-cropped upscaled 4x rec_only catches touching italic superscripts (м² / м³ / M$)
+            if "/" in initial_text:
+                parts = initial_text.split("/")
+                last_clean = re.sub(r"[^A-Za-zА-Яа-яЁё0-9]+", "", parts[-1]).lower()
+                if last_clean in ("м", "m"):
+                    # Restrict superscript search to the right half after the '/' separator
+                    # so glyphs from the left unit (e.g. 'шт') can never be chosen as `main`.
+                    w_bgr = bgr.shape[1]
+                    right_crop = bgr[:, int(w_bgr * 0.52):] if w_bgr >= 24 else bgr
+                    sup = _detect_superscript_digit(right_crop, self._tess_ok, recognize_fn=self.recognize_line)
+                    if sup in ("2", "3"):
+                        parts[-1] = f"м{sup}"
+                        return ("/".join(parts), max(initial_score, 0.75))
+            if (base_check in ("м", "m", "мр", "mp") and "/" not in initial_text) or (
+                initial_score < 0.80 and len(base_check) <= 6 and "/" not in initial_text
+            ):
+                # Tight-cropped upscaled rec_only catches touching italic superscripts (м² / м³ / M$)
+                # and low-confidence short unit OCR artifacts (e.g. 'MP', 'км.р')
                 # Trim extra border margin so residual 1px ruling lines never inflate glyph bbox
                 unit_inner = _trim_cell_borders(cell_img, margin=5)
                 if unit_inner.size == 0:
@@ -435,9 +527,14 @@ class LocalOCREngine:
                         max(0, gy1 - pad_g):min(g_clean.shape[0], gy2 + pad_g),
                         max(0, gx1 - pad_g):min(g_clean.shape[1], gx2 + pad_g),
                     ]
-                    if glyph.size > 0 and glyph.shape[0] <= 48 and glyph.shape[1] <= 64:
+                    if (
+                        glyph.size > 0
+                        and glyph.shape[0] <= max(48, int(uh * 0.92))
+                        and glyph.shape[1] <= max(64, int(uw * 0.85))
+                    ):
+                        scale_g = min(4.0, max(2.0, 140.0 / max(12.0, float(glyph.shape[0]))))
                         fg = _pad_white(
-                            cv2.resize(glyph, None, fx=4.0, fy=4.0, interpolation=cv2.INTER_CUBIC), 16
+                            cv2.resize(glyph, None, fx=scale_g, fy=scale_g, interpolation=cv2.INTER_CUBIC), 16
                         )
                         rt, rs = self.recognize_line(fg)
                         rt_clean = re.sub(r"[^A-Za-zА-Яа-яЁё0-9²³]+", "", rt).lower()
@@ -445,7 +542,18 @@ class LocalOCREngine:
                             return ("м2", max(initial_score, rs))
                         if rs >= 0.45 and re.fullmatch(r"[мm][3³вbз]", rt_clean):
                             return ("м3", max(initial_score, rs))
-                sup = _detect_superscript_digit(bgr, self._tess_ok)
+                        if (
+                            self._mark_rec is not None
+                            and initial_score < 0.80
+                            and base_check not in ("м", "m", "мр", "mp")
+                        ):
+                            r6 = self._mark_rec(TextRecInput(img=[cv2.cvtColor(fg, cv2.COLOR_GRAY2BGR)]))
+                            if r6 is not None and r6.txts:
+                                t6 = str(r6.txts[0]).strip()
+                                s6 = float(r6.scores[0])
+                                if s6 >= 0.90 and s6 >= initial_score + 0.10 and len(re.sub(r"\s+", "", t6)) >= 2:
+                                    return (t6, s6)
+                sup = _detect_superscript_digit(bgr, self._tess_ok, recognize_fn=self.recognize_line)
                 if sup in ("2", "3"):
                     return (f"м{sup}", max(initial_score, 0.75))
 
@@ -483,14 +591,40 @@ class LocalOCREngine:
         if bbox is None:
             return (initial_text, initial_score)
         x1, y1, x2, y2 = bbox
-        # Skip tall multi-line crops so single-line rec_only never drops a line
-        if (y2 - y1) < 8 or (x2 - x1) < 8 or (y2 - y1) > 52:
+        # Skip tall or multi-line crops so single-line rec_only never drops a line
+        bw_m, bh_m = x2 - x1, y2 - y1
+        max_single_h = min(96, max(64, int(bgr.shape[0] * 0.78)))
+        if bh_m < 8 or bw_m < 8 or bh_m > max_single_h:
+            return (initial_text, initial_score)
+        row_has_ink = np.sum(gray[y1:y2, x1:x2] < 195, axis=1) >= max(2, int(bw_m * 0.01))
+        bands = 0
+        in_band = False
+        band_len = 0
+        gap_len = 0
+        for has_ink_row in row_has_ink:
+            if has_ink_row:
+                if not in_band:
+                    in_band = True
+                    band_len = 1
+                else:
+                    band_len += 1
+                gap_len = 0
+            elif in_band:
+                gap_len += 1
+                if gap_len >= 4:
+                    if band_len >= 8:
+                        bands += 1
+                    in_band = False
+                    band_len = 0
+        if in_band and band_len >= 8:
+            bands += 1
+        if bands >= 2:
             return (initial_text, initial_score)
         tight = _pad_white(
             bgr[max(0, y1 - 3):min(bgr.shape[0], y2 + 3), max(0, x1 - 3):min(bgr.shape[1], x2 + 3)],
             10,
         )
-        res = self._mark_rec(tight, use_det=False, use_cls=False, use_rec=True)
+        res = self._mark_rec(TextRecInput(img=[tight]))
         if res is None or not res.txts:
             return (initial_text, initial_score)
         t6 = str(res.txts[0]).strip()
