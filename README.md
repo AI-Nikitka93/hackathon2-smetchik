@@ -24,11 +24,13 @@ python -m venv .venv
 python scripts/download_models.py
 ```
 
-Будут сохранены 4 файла:
+Будут сохранены 6 файлов моделей/словарей:
 - `models/ch_PP-OCRv5_det_mobile.onnx` (~4.8 MB) — детектор строк PP-OCRv5;
-- `models/eslav_PP-OCRv5_rec_mobile.onnx` (~7.9 MB) — распознаватель кириллицы/латиницы (East Slavic PP-OCRv5);
-- `models/ppocrv5_eslav_dict.txt` (~1.6 KB) — словарь символов;
-- `models/ch_ppocr_mobile_v2.0_cls_mobile.onnx` (~0.6 MB) — классификатор ориентации строки.
+- `models/eslav_PP-OCRv5_rec_mobile.onnx` (~7.9 MB) — основной распознаватель кириллицы/латиницы (East Slavic PP-OCRv5);
+- `models/ppocrv5_eslav_dict.txt` (~1.6 KB) — словарь символов PP-OCRv5;
+- `models/ch_ppocr_mobile_v2.0_cls_mobile.onnx` (~0.6 MB) — классификатор ориентации строки;
+- `models/cyr_PP-OCRv6_small_rec.onnx` (~12.5 MB, Apache 2.0, `metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx`) — вторичный распознаватель однострочных кириллических инженерных марок;
+- `models/ppocrv6_cyr_dict.yml` (~6.9 KB) и извлечённый из него `models/ppocrv6_cyr_dict.txt` (850 символов).
 
 Опционально:
 - **Tesseract OCR** (`rus`, `eng`) — используется только как резервный fallback для сложных числовых/надстрочных ячеек; если Tesseract не установлен, конвейер продолжает работать на RapidOCR.
@@ -58,5 +60,5 @@ python -m pytest tests/ -v
 ## Время и ресурсы
 
 - **Оборудование замера:** AMD Ryzen 9 9950X3D 16-Core Processor, 93.4 GB RAM (используется **1 поток CPU**, без GPU).
-- **Прогон на выданном 9-страничном PDF (200 DPI):** ~115–117 с (`RUN1: 116.34s`, `RUN2: 115.54s`), оба прогона дали побайтово идентичный `answer.json` (`SHA256: 25A6C29B2EE97C58A3212ED17CF52FBDE2A33CF7BE57F9ED4E8241C3A94BEBF8`).
+- **Прогон на выданном 9-страничном PDF (200 DPI):** ~124–131 с (`RUN1: 124.11s`, `RUN2: 131.23s`), оба прогона дали побайтово идентичный `answer.json` (`SHA256: 1B090DD43B4FA1C9554CA38EEFBC4B93ADE4F0602F6C85D3CBB24AD0DB9439DA`).
 - **Сеть и LLM:** не используются (подтверждено тестами `test_offline_socket_guard` и `test_full_e2e_offline_socket_guard`, блокирующими `socket.socket` и `socket.create_connection`). Документ не покидает машину.

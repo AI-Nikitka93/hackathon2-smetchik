@@ -18,6 +18,7 @@ from .parsers import (
     map_works_columns,
     parse_materials_table,
     parse_works_table,
+    resolve_document_mark_consensus,
 )
 from .pdf_loader import load_pdf_pages
 from .preprocess import preprocess_page
@@ -294,6 +295,9 @@ def run_pipeline(
                     if not cell.text or mode in ("numeric", "unit") or (mode == "mark" and cell.score < 0.78):
                         crop = table.cell_crop(img, r_idx, c_idx, inset=0)
                         cell.text, cell.score = ocr.refine_cell(crop, cell.text, cell.score, mode=mode)
+                    if mode == "mark" and cell.text:
+                        crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                        cell.text, cell.score = ocr.refine_mark_with_secondary(crop, cell.text, cell.score)
                     elif (
                         cls.kind == "works"
                         and mode == "text"
@@ -374,6 +378,7 @@ def run_pipeline(
             )
         debug_log.append(page_info)
 
+    resolve_document_mark_consensus(all_materials, all_works)
     elapsed = time.perf_counter() - t0
     if dbg is not None:
         (dbg / "pipeline_summary.json").write_text(

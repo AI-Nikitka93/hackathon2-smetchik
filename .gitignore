@@ -11,3 +11,4 @@ request.json
 answer_run*.json
 models/*.onnx
 models/*.txt
+models/*.yml

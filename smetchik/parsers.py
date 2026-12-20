@@ -250,11 +250,20 @@ _MIXED_LAT_TO_CYR = str.maketrans({
     "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у",
 })
 
+_UNIQUELY_LATIN = set("DFGIJLNQRSUVWZdfgijlnqrsuvwz")
+_LAT_HOMOGLYPHS_ONLY = set("ABCEHKMOPTXYaceopxy")
+_CYR_SKELETON_MAP = str.maketrans({
+    "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "К": "K",
+    "М": "M", "О": "O", "Р": "P", "Т": "T", "Х": "X", "У": "Y",
+    "а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "х": "x", "у": "y",
+})
+
 
 def _unify_mixed_cyr_token(match: re.Match[str]) -> str:
     tok = match.group(0)
-    # Only convert Latin homoglyphs inside tokens that already contain a Cyrillic letter
-    if any("\u0400" <= ch <= "\u04ff" for ch in tok):
+    # Only convert Latin homoglyphs inside hyphen/digit-bridged tokens that already
+    # contain >=1 Cyrillic letter and zero uniquely Latin letters (safe for IP65/LC/SDR).
+    if any("\u0400" <= ch <= "\u04ff" for ch in tok) and not any(ch in _UNIQUELY_LATIN for ch in tok):
         return tok.translate(_MIXED_LAT_TO_CYR)
     return tok
 
@@ -267,8 +276,57 @@ def _normalize_mark(s: str) -> str:
     s = s.replace("Φ", "ф").replace("Ø", "ф").replace("ø", "ф")
     s = re.sub(r"\$(?=\d)", "ф", s)
     s = re.sub(r"\bTY(?=\s+(?:BY|РБ|РФ|\d))", "ТУ", s)
-    s = re.sub(r"[A-Za-zА-Яа-яЁё]+", _unify_mixed_cyr_token, s)
+    s = re.sub(r"[A-Za-zА-Яа-яЁё0-9\-]+", _unify_mixed_cyr_token, s)
+    # Digit '3' flanked on both sides by uppercase Cyrillic letters is OCR confusion for 'З'
+    s = re.sub(r"(?<=[А-ЯЁ])3(?=[А-ЯЁ])", "З", s)
     return s.strip()
+
+
+def resolve_document_mark_consensus(
+    materials: list[dict[str, Any]],
+    works: list[dict[str, Any]],
+) -> None:
+    """Resolve ambiguous all-homoglyph Latin mark tokens using UTS #39 skeletons from the same PDF.
+
+    Only acts on uppercase tokens composed 100% of visual Latin/Cyrillic homoglyphs (len >= 3)
+    whose exact visual skeleton already appears in Cyrillic elsewhere in the same document.
+    Genuine Latin tokens (DF, IP65, DU-200, UV/LED, BY) are never modified.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    corpus_texts: list[str] = []
+    for w in works:
+        corpus_texts.append(w.get("name", ""))
+    for m in materials:
+        corpus_texts.append(m.get("name", ""))
+        corpus_texts.append(m.get("mark", ""))
+
+    for text in corpus_texts:
+        for tok in re.findall(r"[A-Za-zА-Яа-яЁё]{3,}", text or ""):
+            if not tok.isupper():
+                continue
+            if any("\u0400" <= ch <= "\u04ff" for ch in tok) and not any(ch in _UNIQUELY_LATIN for ch in tok):
+                canon_cyr = tok.translate(_MIXED_LAT_TO_CYR)
+                skel = canon_cyr.translate(_CYR_SKELETON_MAP).upper()
+                bucket = counts.setdefault(skel, {})
+                bucket[canon_cyr] = bucket.get(canon_cyr, 0) + 1
+
+    consensus = {
+        skel: max(b.items(), key=lambda kv: kv[1])[0]
+        for skel, b in counts.items()
+    }
+    if not consensus:
+        return
+
+    def _replace_tok(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if len(tok) < 3 or not tok.isupper() or not all(ch in _LAT_HOMOGLYPHS_ONLY for ch in tok):
+            return tok
+        return consensus.get(tok, tok)
+
+    for m in materials:
+        mark = m.get("mark", "")
+        if mark:
+            m["mark"] = re.sub(r"\b[A-Z]{3,}\b", _replace_tok, mark)
 
 
 def _is_dash_prefixed(text: str) -> tuple[bool, str]:

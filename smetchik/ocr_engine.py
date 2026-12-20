@@ -275,6 +275,26 @@ class LocalOCREngine:
             }
         )
         self._tess_ok = self._check_tesseract()
+        # Optional secondary Cyrillic recognizer (metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx)
+        # used strictly for high-precision engineering mark refinement (~10ms/cell).
+        self._mark_rec = None
+        v6_rec = self.models_dir / "cyr_PP-OCRv6_small_rec.onnx"
+        v6_dict = self.models_dir / "ppocrv6_cyr_dict.txt"
+        if v6_rec.exists() and v6_dict.exists():
+            self._mark_rec = RapidOCR(
+                params={
+                    "Global.use_det": False,
+                    "Global.use_cls": False,
+                    "Global.use_rec": True,
+                    "Global.text_score": 0.1,
+                    "Det.model_path": str(det_path),
+                    "Cls.model_path": str(cls_path),
+                    "Rec.model_path": str(v6_rec),
+                    "Rec.rec_keys_path": str(v6_dict),
+                    "Rec.rec_img_shape": [3, 48, 640],
+                    **common_ort,
+                }
+            )
 
     @staticmethod
     def _check_tesseract() -> bool:
@@ -439,4 +459,75 @@ class LocalOCREngine:
                 if s2 > initial_score + 0.05:
                     return (t2, s2)
 
+        return (initial_text, initial_score)
+
+    def refine_mark_with_secondary(
+        self, cell_img: np.ndarray, initial_text: str, initial_score: float
+    ) -> tuple[str, float]:
+        """Cross-check a single-line engineering mark cell with PP-OCRv6 Cyrillic rec.
+
+        Only replaces ``initial_text`` when the secondary recognizer is confident (>= 0.90),
+        preserves digit structure (or compact length when adding Cyrillic), and does not
+        risk corrupting international/Belarusian Latin standards (BY/EN/ISO/IEC/DIN).
+        """
+        if self._mark_rec is None or not initial_text or cell_img is None or cell_img.size == 0:
+            return (initial_text, initial_score)
+        if re.search(r"\b(?:BY|EN|ISO|IEC|DIN)\b", initial_text):
+            return (initial_text, initial_score)
+        inner = _trim_cell_borders(cell_img, margin=4)
+        if inner.size == 0:
+            return (initial_text, initial_score)
+        bgr = _ensure_bgr(inner)
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        bbox = _tight_ink_bbox(gray, thresh=195)
+        if bbox is None:
+            return (initial_text, initial_score)
+        x1, y1, x2, y2 = bbox
+        # Skip tall multi-line crops so single-line rec_only never drops a line
+        if (y2 - y1) < 8 or (x2 - x1) < 8 or (y2 - y1) > 52:
+            return (initial_text, initial_score)
+        tight = _pad_white(
+            bgr[max(0, y1 - 3):min(bgr.shape[0], y2 + 3), max(0, x1 - 3):min(bgr.shape[1], x2 + 3)],
+            10,
+        )
+        res = self._mark_rec(tight, use_det=False, use_cls=False, use_rec=True)
+        if res is None or not res.txts:
+            return (initial_text, initial_score)
+        t6 = str(res.txts[0]).strip()
+        s6 = float(res.scores[0])
+        if not t6 or s6 < 0.90:
+            return (initial_text, initial_score)
+        # Ensure uniquely Latin tokens (e.g. DF, IP, UV, LG) are never dropped/Cyrillicized
+        uniq_lat = set("DFGIJLNQRSUVWZdfgijlnqrsuvwz")
+        lat5 = sorted(tok for tok in re.findall(r"[A-Za-z]+", initial_text) if any(c in uniq_lat for c in tok))
+        lat6 = sorted(tok for tok in re.findall(r"[A-Za-z]+", t6) if any(c in uniq_lat for c in tok))
+        if lat5 and lat5 != lat6:
+            return (initial_text, initial_score)
+        cyr5 = sum(1 for c in initial_text if "\u0400" <= c <= "\u04ff")
+        cyr6 = sum(1 for c in t6 if "\u0400" <= c <= "\u04ff")
+        dig5 = re.sub(r"\D", "", initial_text)
+        dig6 = re.sub(r"\D", "", t6)
+        len5 = len(re.sub(r"\s+", "", initial_text))
+        len6 = len(re.sub(r"\s+", "", t6))
+        if dig6 == dig5 and (cyr6 > cyr5 or s6 >= initial_score + 0.05):
+            return (t6, s6)
+        # Allow len-preserving Cyrillic upgrade ONLY when no digit changes to another digit
+        # and every digit<->letter substitution is adjacent to a letter (e.g. 'М3В' -> 'МЗВ',
+        # 'P310' -> 'ПЭ10'), NEVER silently altering numeric decimals like '(1,5)' -> '(1,3)'.
+        if len6 == len5 and cyr6 > cyr5 and s6 >= 0.92:
+            c5 = re.sub(r"\s+", "", initial_text)
+            c6 = re.sub(r"\s+", "", t6)
+            unsafe_digit_change = False
+            for idx, (a, b) in enumerate(zip(c5, c6)):
+                if a != b and (a.isdigit() or b.isdigit()):
+                    if a.isdigit() and b.isdigit():
+                        unsafe_digit_change = True
+                        break
+                    left_is_alpha = idx > 0 and c5[idx - 1].isalpha()
+                    right_is_alpha = idx + 1 < len(c5) and c5[idx + 1].isalpha()
+                    if not (left_is_alpha or right_is_alpha):
+                        unsafe_digit_change = True
+                        break
+            if not unsafe_digit_change:
+                return (t6, s6)
         return (initial_text, initial_score)

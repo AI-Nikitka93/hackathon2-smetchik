@@ -28,7 +28,45 @@ FILES = {
         "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.9.2/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
         "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
     },
+    "cyr_PP-OCRv6_small_rec.onnx": {
+        "url": "https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/main/inference.onnx",
+        "sha256": "2a65cb1e61be839195045783d6d85413374232cbaa7c9713a0c163c0ebf76e53",
+    },
+    "ppocrv6_cyr_dict.yml": {
+        "url": "https://huggingface.co/metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/main/inference.yml",
+        "sha256": "37370895cba74f07da393c4f099a4f8967bb478b068cf541769ab083aae2b822",
+        "extract_dict": "ppocrv6_cyr_dict.txt",
+    },
 }
+
+
+def _extract_dict_from_yml(yml_path: Path, out_dict: Path) -> None:
+    """Parse PostProcess.character_dict list from PaddleOCR inference.yml using stdlib only."""
+    lines = yml_path.read_text(encoding="utf-8").splitlines()
+    chars: list[str] = []
+    in_dict = False
+    base_indent = 0
+    for raw in lines:
+        stripped = raw.lstrip()
+        if not in_dict:
+            if stripped == "character_dict:":
+                in_dict = True
+                base_indent = len(raw) - len(stripped)
+            continue
+        indent = len(raw) - len(stripped)
+        if stripped.startswith("- ") and indent >= base_indent:
+            val = stripped[2:]
+            if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+                val = val[1:-1].replace("''", "'")
+            elif len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+                val = val[1:-1]
+            chars.append(val)
+        elif stripped and indent <= base_indent:
+            break
+    if not chars:
+        raise ValueError(f"Failed to parse character_dict from {yml_path}")
+    out_dict.write_text("\n".join(chars) + "\n", encoding="utf-8")
+    print(f"[OK]   {out_dict.name} ({len(chars)} chars extracted from {yml_path.name})")
 
 
 def sha256_file(path: Path) -> str:
@@ -58,6 +96,10 @@ def main() -> int:
         if dest.exists() and dest.stat().st_size > 0:
             if info["sha256"] is None or sha256_file(dest) == info["sha256"]:
                 print(f"[SKIP] {name} already present and verified ({dest.stat().st_size} bytes)")
+                if "extract_dict" in info:
+                    out_dict = MODELS_DIR / info["extract_dict"]
+                    if not out_dict.exists() or out_dict.stat().st_size == 0:
+                        _extract_dict_from_yml(dest, out_dict)
                 continue
         if name == "ch_ppocr_mobile_v2.0_cls_mobile.onnx" and copy_bundled_cls(dest):
             if info["sha256"] is None or sha256_file(dest) == info["sha256"]:
@@ -77,6 +119,8 @@ def main() -> int:
             print(f"[OK]   {name} ({size} bytes, SHA256 verified)")
         else:
             print(f"[OK]   {name} ({size} bytes)")
+        if "extract_dict" in info:
+            _extract_dict_from_yml(dest, MODELS_DIR / info["extract_dict"])
     return 0
 
 

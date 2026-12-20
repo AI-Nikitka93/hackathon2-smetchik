@@ -55,13 +55,62 @@ def test_normalize_mark_general_cleanups():
     from smetchik.parsers import _normalize_mark
     assert _normalize_mark("___") == ""
     assert _normalize_mark("  --  ") == ""
-    assert _normalize_mark("$40x3,5") == "ф40x3,5"
+    assert _normalize_mark("$40x3,5") == "ф40х3,5"
     assert _normalize_mark("TY BY 12345") == "ТУ BY 12345"
     assert _normalize_mark("TY 2254-001") == "ТУ 2254-001"
     # Mixed-script Cyrillic tokens unify homoglyphs while pure Latin stays untouched
     assert _normalize_mark("АBВГ-6,0 LC/UPC") == "АВВГ-6,0 LC/UPC"
-    assert _normalize_mark("TMП-P 4-6") == "ТМП-P 4-6"
+    assert _normalize_mark("ТМП-P 4-6") == "ТМП-Р 4-6"
     assert _normalize_mark("ПHД Ф25") == "ПНД Ф25"
+    assert _normalize_mark("М3B-100") == "МЗВ-100"
+    assert _normalize_mark("ЛП-100x50") == "ЛП-100х50"
+    assert _normalize_mark("ПЭ63 SDR17 IP65") == "ПЭ63 SDR17 IP65"
+
+
+def test_resolve_document_mark_consensus():
+    from smetchik.parsers import resolve_document_mark_consensus
+    mats = [
+        {"page": 3, "pos": "1.1", "name": "Кабель", "mark": "AВBM-10", "unit": "км", "qty": 1},
+        {"page": 3, "pos": "1.2", "name": "Муфта", "mark": "ABBM-10 LC/UPC", "unit": "шт", "qty": 1},
+        {"page": 3, "pos": "1.3", "name": "Датчик", "mark": "DU-200 IP65 BY SDR", "unit": "шт", "qty": 1},
+        {"page": 3, "pos": "1.4", "name": "Блок питания", "mark": "230V AC 10 CM U-PO-10", "unit": "шт", "qty": 1},
+    ]
+    wrks = [
+        {"page": 2, "name": "Прокладка кабеля АВВМ-10 по опоре на ас см от но", "unit": "км", "qty": 1},
+    ]
+    resolve_document_mark_consensus(mats, wrks)
+    assert mats[1]["mark"] == "АВВМ-10 LC/UPC"
+    assert mats[2]["mark"] == "DU-200 IP65 BY SDR"
+    assert mats[3]["mark"] == "230V AC 10 CM U-PO-10"
+
+
+def test_refine_mark_secondary_digit_guards():
+    """Verify secondary recognizer never alters numeric digits while allowing letter confusables."""
+    from types import SimpleNamespace
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+
+    # Create a real single-line synthetic cell image with dark ink on white background
+    img = np.full((36, 160, 3), 255, dtype=np.uint8)
+    img[10:26, 20:140] = 20
+
+    def _run_case(init_txt: str, init_score: float, sec_txt: str, sec_score: float) -> str:
+        eng = LocalOCREngine.__new__(LocalOCREngine)
+        eng._mark_rec = lambda _img, **_kw: SimpleNamespace(txts=[sec_txt], scores=[sec_score])
+        out_txt, _ = eng.refine_mark_with_secondary(img, init_txt, init_score)
+        return out_txt
+
+    # Reject numeric decimal overwrite even at high secondary confidence
+    assert _run_case("AB-10 (1,5)", 0.90, "АВ-10 (1,3)", 0.96) == "AB-10 (1,5)"
+    # Reject digit-to-different-digit change even when adjacent to a letter
+    assert _run_case("A50", 0.85, "А60", 0.96) == "A50"
+    # Accept alpha-adjacent digit->letter Cyrillic confusable upgrade
+    assert _run_case("M3B-100", 0.85, "МЗВ-100", 0.95) == "МЗВ-100"
+    assert _run_case("P310", 0.85, "ПЭ10", 0.95) == "ПЭ10"
+    # Reject uniquely Latin token corruption
+    assert _run_case("DU-200 IP65", 0.85, "ДУ-200 ИП65", 0.99) == "DU-200 IP65"
+    # Respect standard exclusions (BY/EN/ISO/IEC/DIN)
+    assert _run_case("TY BY 12345.001", 0.85, "ТУ ВУ 12345.001", 0.99) == "TY BY 12345.001"
 
 
 def test_is_valid_unit_rejects_ordinary_words():
