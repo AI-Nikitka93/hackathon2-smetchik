@@ -12,3 +12,4 @@ answer_run*.json
 models/*.onnx
 models/*.txt
 models/*.yml
+.pytest_tmp/

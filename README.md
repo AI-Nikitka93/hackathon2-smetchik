@@ -65,7 +65,7 @@ python solve.py документ.pdf answer.json
 # Linux/macOS:
 python3 -m pytest tests/ -v
 # Windows (во избежание WinError 5 на %TEMP%\pytest-of-*):
-python -m pytest tests/ --basetemp .agent-work/pytest_tmp -v
+python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
 ## Время и ресурсы

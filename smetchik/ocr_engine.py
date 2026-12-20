@@ -339,6 +339,13 @@ class LocalOCREngine:
         v6_dict = self.models_dir / "ppocrv6_cyr_dict.txt"
         if v6_rec.exists() and v6_dict.exists():
             rec_cfg = deepcopy(self._engine.cfg.Rec)
+            if "engine_cfg" not in rec_cfg and "EngineConfig" in self._engine.cfg:
+                eng_key = getattr(rec_cfg.engine_type, "value", str(rec_cfg.engine_type))
+                rec_cfg.engine_cfg = deepcopy(self._engine.cfg.EngineConfig[eng_key])
+            if "font_path" not in rec_cfg and "Global" in self._engine.cfg and "font_path" in self._engine.cfg.Global:
+                rec_cfg.font_path = self._engine.cfg.Global.font_path
+            if "model_root_dir" not in rec_cfg and "Global" in self._engine.cfg and "model_root_dir" in self._engine.cfg.Global:
+                rec_cfg.model_root_dir = self._engine.cfg.Global.model_root_dir
             rec_cfg.model_path = str(v6_rec)
             rec_cfg.rec_keys_path = str(v6_dict)
             rec_cfg.rec_img_shape = [3, 48, 640]
