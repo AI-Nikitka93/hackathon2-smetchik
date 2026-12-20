@@ -1,0 +1,345 @@
+"""Morphological grid table detector with GOST title-block separation."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+
+@dataclass
+class TableRegion:
+    bbox: tuple[int, int, int, int]  # (x1, y1, x2, y2) in page coords
+    col_cuts: list[int]  # sorted X boundaries (len = n_cols + 1)
+    row_cuts: list[int]  # sorted Y boundaries (len = n_rows + 1)
+    page_width: int
+    page_height: int
+    extra_meta: dict = field(default_factory=dict)
+
+    @property
+    def n_cols(self) -> int:
+        return max(0, len(self.col_cuts) - 1)
+
+    @property
+    def n_rows(self) -> int:
+        return max(0, len(self.row_cuts) - 1)
+
+    def cell_crop(self, page_img: np.ndarray, r: int, c: int, inset: int = 0) -> np.ndarray:
+        x1 = max(0, self.col_cuts[c] + inset)
+        x2 = min(page_img.shape[1], self.col_cuts[c + 1] - inset)
+        y1 = max(0, self.row_cuts[r] + inset)
+        y2 = min(page_img.shape[0], self.row_cuts[r + 1] - inset)
+        if x2 <= x1 or y2 <= y1:
+            return np.full((1, 1, 3), 255, dtype=np.uint8)
+        return page_img[y1:y2, x1:x2]
+
+
+def _cluster_positions(indices: np.ndarray, min_gap: int = 8) -> list[int]:
+    """Merge adjacent 1D line-pixel indices into crisp line center positions."""
+    if len(indices) == 0:
+        return []
+    groups: list[list[int]] = [[int(indices[0])]]
+    for v in indices[1:]:
+        iv = int(v)
+        if iv - groups[-1][-1] <= min_gap:
+            groups[-1].append(iv)
+        else:
+            groups.append([iv])
+    return [int(round(np.mean(g))) for g in groups]
+
+
+def _extract_line_masks(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Extract horizontal and vertical ruling line masks robustly for scanned/curved CAD pages."""
+    h, w = gray.shape
+    bw = cv2.adaptiveThreshold(
+        gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 10
+    )
+    bw_h = cv2.dilate(bw, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3)), iterations=1)
+    bw_v = cv2.dilate(bw, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1)), iterations=1)
+    h_len = max(30, w // 45)
+    v_len = max(30, h // 45)
+    h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (h_len, 1))
+    v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_len))
+
+    h_mask = cv2.morphologyEx(bw_h, cv2.MORPH_OPEN, h_kernel)
+    v_mask = cv2.morphologyEx(bw_v, cv2.MORPH_OPEN, v_kernel)
+
+    # Close tiny scan gaps and slight vertical/horizontal bow along each axis
+    h_mask = cv2.morphologyEx(h_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (35, 3)))
+    v_mask = cv2.morphologyEx(v_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 25)))
+    return h_mask, v_mask
+
+
+def _find_row_cuts_cc(
+    h_mask: np.ndarray, x1: int, x2: int, y1: int, y2: int, min_cov: float = 0.45
+) -> list[int]:
+    """Find horizontal table ruling lines via connected-component clustering (tolerates scan bow)."""
+    band = h_mask[y1:y2, x1:x2]
+    bw = max(1, x2 - x1)
+    if band.size == 0 or bw < 20:
+        return []
+    num, _, stats, cents = cv2.connectedComponentsWithStats(band, connectivity=8)
+    min_seg_w = max(40, bw // 20)
+    segs: list[tuple[float, int, int]] = []
+    for i in range(1, num):
+        x, y, cw, ch, _ = stats[i]
+        if cw >= min_seg_w and ch <= 55:
+            segs.append((y1 + float(cents[i][1]), x1 + int(x), x1 + int(x + cw)))
+    if not segs:
+        return []
+    segs.sort(key=lambda s: s[0])
+    lines: list[dict] = []
+    for cy, sx1, sx2 in segs:
+        if not lines or cy - lines[-1]["anchor"] > 22.0:
+            lines.append({"anchor": cy, "ys": [cy], "cy": cy, "intervals": [(sx1, sx2)]})
+        else:
+            lines[-1]["ys"].append(cy)
+            lines[-1]["cy"] = float(np.mean(lines[-1]["ys"]))
+            lines[-1]["intervals"].append((sx1, sx2))
+
+    raw: list[int] = []
+    for ln in lines:
+        ivs = sorted(ln["intervals"])
+        merged = [ivs[0]]
+        for a, b in ivs[1:]:
+            if a <= merged[-1][1] + 20:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+            else:
+                merged.append((a, b))
+        span = sum(b - a for a, b in merged)
+        if span >= bw * min_cov:
+            raw.append(int(round(ln["cy"])))
+    raw.sort()
+    cleaned: list[int] = []
+    for ry in raw:
+        if not cleaned or (ry - cleaned[-1]) >= 14:
+            cleaned.append(ry)
+    return cleaned
+
+
+def _strip_outer_margin_cols(
+    h_mask: np.ndarray, col_cuts: list[int], row_ys: list[int]
+) -> list[int]:
+    """Strip empty outer page-frame margin columns (e.g. рамка листа) where inner table rows do not extend."""
+    h, w = h_mask.shape
+    check_ys = row_ys[1:-1] if len(row_ys) >= 3 else row_ys
+    if not check_ys:
+        return col_cuts
+
+    def _col_h_cov(xa: int, xb: int) -> float:
+        ia = max(0, xa + 6)
+        ib = min(w, xb - 6)
+        if ib <= ia + 2:
+            return 0.0
+        covs = []
+        # Use +-22px window matching _find_row_cuts_cc bow tolerance
+        for ry in check_ys:
+            ya = max(0, ry - 22)
+            yb = min(h, ry + 23)
+            if yb <= ya:
+                continue
+            covs.append(float(np.mean(np.max(h_mask[ya:yb, ia:ib] > 0, axis=0))))
+        return float(np.median(covs)) if covs else 0.0
+
+    cuts = list(col_cuts)
+    while len(cuts) >= 5:
+        if (cuts[1] - cuts[0]) < 24 or _col_h_cov(cuts[0], cuts[1]) < 0.30:
+            cuts = cuts[1:]
+        else:
+            break
+    while len(cuts) >= 5:
+        if (cuts[-1] - cuts[-2]) < 24 or _col_h_cov(cuts[-2], cuts[-1]) < 0.30:
+            cuts = cuts[:-1]
+        else:
+            break
+    return cuts
+
+
+def _find_table_col_cuts_in_band(
+    v_mask: np.ndarray, y1: int, y2: int, x1: int, x2: int, min_cov: float = 0.55
+) -> list[int]:
+    band = v_mask[y1:y2, x1:x2]
+    bh = max(1, y2 - y1)
+    prof = np.sum(band > 0, axis=0) / float(bh)
+    raw = np.where(prof >= min_cov)[0] + x1
+    cuts = _cluster_positions(raw, min_gap=10)
+    # Remove tiny spurious edge slivers (< 18px wide)
+    cleaned: list[int] = []
+    for c in cuts:
+        if not cleaned or (c - cleaned[-1]) >= 18:
+            cleaned.append(c)
+    return cleaned
+
+
+def _find_row_cuts_in_region(
+    h_mask: np.ndarray, x1: int, x2: int, y1: int, y2: int, min_cov: float = 0.60
+) -> list[int]:
+    band = h_mask[y1:y2, x1:x2]
+    bw = max(1, x2 - x1)
+    prof = np.sum(band > 0, axis=1) / float(bw)
+    raw = np.where(prof >= min_cov)[0] + y1
+    cuts = _cluster_positions(raw, min_gap=8)
+    cleaned: list[int] = []
+    for c in cuts:
+        if not cleaned or (c - cleaned[-1]) >= 14:
+            cleaned.append(c)
+    return cleaned
+
+
+def _band_matches_cols(
+    v_mask: np.ndarray, y1: int, y2: int, col_cuts: list[int], tol: int = 12
+) -> tuple[bool, float]:
+    """Check whether vertical ruling lines in [y1, y2] match canonical ``col_cuts``."""
+    bh = y2 - y1
+    if bh < 10:
+        return True, 1.0
+    x_min = col_cuts[0]
+    x_max = col_cuts[-1]
+    band_w = max(1, x_max - x_min)
+    # Fraction of canonical inner cuts present in this band
+    inner_cuts = col_cuts[1:-1]
+    present = 0
+    for cx in inner_cuts:
+        xa = max(0, cx - tol)
+        xb = min(v_mask.shape[1], cx + tol + 1)
+        cov = float(np.sum(np.max(v_mask[y1:y2, xa:xb] > 0, axis=1))) / float(bh)
+        if cov >= 0.45:
+            present += 1
+    match_ratio = present / float(max(1, len(inner_cuts)))
+
+    # Check for EXTRA strong vertical lines (characteristic of GOST title block grid!)
+    sub = v_mask[y1:y2, x_min:x_max]
+    prof = np.sum(sub > 0, axis=0) / float(bh)
+    extra_positions = _cluster_positions(np.where(prof >= 0.55)[0] + x_min, min_gap=10)
+    extra_count = 0
+    for ex in extra_positions:
+        if all(abs(ex - cx) > tol + 6 for cx in col_cuts):
+            extra_count += 1
+
+    # Reject if we enter a dense different grid (e.g. GOST title block / штамп)
+    if extra_count >= 2:
+        return False, match_ratio
+    if match_ratio < 0.65 and band_w > 200:
+        return False, match_ratio
+    return True, match_ratio
+
+
+def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
+    """Detect main grid tables on a GOST/SPDS engineering drawing or specification page.
+
+    Automatically excludes:
+      - outer drawing frame (рамка листа)
+      - left vertical margin stamp (Инв. № подл.)
+      - bottom GOST title block (основная надпись / штамп)
+    """
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    h, w = gray.shape
+    h_mask, v_mask = _extract_line_masks(gray)
+
+    # First find all horizontal lines spanning at least 45% of the page width (bow-tolerant)
+    h_all = _find_row_cuts_cc(h_mask, 0, w, 0, h, min_cov=0.45)
+    if len(h_all) < 3:
+        # Fallback: relax to 35% for smaller embedded tables
+        h_all = _find_row_cuts_cc(h_mask, 0, w, 0, h, min_cov=0.35)
+    if len(h_all) < 3:
+        return []
+
+    # Candidate table top/bottom bounds: exclude outer page frame top/bottom if blank gap follows
+    cand_col_cuts: list[int] = []
+    best_band_score = -1.0
+    best_y_top = h_all[0]
+
+    for i in range(len(h_all) - 1):
+        y1, y2 = h_all[i], h_all[i + 1]
+        if y1 > h * 0.72:
+            break
+        if y2 - y1 < 22:
+            continue
+        v_band = v_mask[y1:y2, 0:w]
+        v_prof = np.sum(v_band > 0, axis=0) / float(max(1, y2 - y1))
+        xs = _cluster_positions(np.where(v_prof >= 0.55)[0], min_gap=10)
+        xs = [xs[0]] + [x for j, x in enumerate(xs[1:], 1) if x - xs[j - 1] >= 18] if xs else []
+        xs = _strip_outer_margin_cols(h_mask, xs, [y1, y2])
+        if len(xs) < 5 or len(xs) > 15:
+            continue
+        span_ratio = (xs[-1] - xs[0]) / float(w)
+        if span_ratio < 0.48:
+            continue
+        check_end_idx = min(len(h_all) - 1, i + 6)
+        consistent_rows = 0
+        for j in range(i, check_end_idx):
+            ok, mr = _band_matches_cols(v_mask, h_all[j], h_all[j + 1], xs, tol=16)
+            if ok and mr >= 0.70:
+                consistent_rows += 1
+        score = consistent_rows * 2.0 + span_ratio * 3.0 + (1.0 - y1 / float(h)) * 1.5
+        if score > best_band_score and consistent_rows >= 2:
+            best_band_score = score
+            cand_col_cuts = xs
+            best_y_top = y1
+
+    if not cand_col_cuts:
+        return []
+
+    # Refine canonical column cuts using the full consistent body region
+    x_left, x_right = cand_col_cuts[0], cand_col_cuts[-1]
+    row_lines = _find_row_cuts_cc(h_mask, x_left, x_right, 0, h, min_cov=0.50)
+    if len(row_lines) < 2:
+        row_lines = _find_row_cuts_cc(h_mask, x_left, x_right, 0, h, min_cov=0.38)
+    if len(row_lines) < 2:
+        return []
+    start_idx = min(range(len(row_lines)), key=lambda idx: abs(row_lines[idx] - best_y_top))
+
+    # Walk UP in case the header top line had slightly lower coverage or tall A3 header
+    while start_idx > 0:
+        prev_y1, prev_y2 = row_lines[start_idx - 1], row_lines[start_idx]
+        if prev_y2 - prev_y1 > h * 0.16 or prev_y2 - prev_y1 < 18:
+            break
+        ok, mr = _band_matches_cols(v_mask, prev_y1, prev_y2, cand_col_cuts, tol=16)
+        if ok and mr >= 0.65:
+            start_idx -= 1
+        else:
+            break
+
+    # Walk DOWN as long as rows match canonical column cuts (stopping right before GOST штамп!)
+    end_idx = start_idx + 1
+    while end_idx < len(row_lines):
+        ry1, ry2 = row_lines[end_idx - 1], row_lines[end_idx]
+        if ry2 - ry1 > h * 0.25:
+            break
+        ok, mr = _band_matches_cols(v_mask, ry1, ry2, cand_col_cuts, tol=16)
+        if not ok:
+            break
+        end_idx += 1
+
+    final_rows = row_lines[start_idx:end_idx]
+    if len(final_rows) < 3:
+        return []
+
+    y_top, y_bot = final_rows[0], final_rows[-1]
+    refined_cols = _find_table_col_cuts_in_band(v_mask, y_top, y_bot, max(0, x_left - 15), min(w, x_right + 15), min_cov=0.55)
+    if len(refined_cols) >= len(cand_col_cuts) - 1 and len(refined_cols) <= len(cand_col_cuts) + 1:
+        col_cuts = refined_cols if len(refined_cols) == len(cand_col_cuts) else cand_col_cuts
+    else:
+        col_cuts = cand_col_cuts
+
+    col_cuts = _strip_outer_margin_cols(h_mask, col_cuts, final_rows)
+
+    return [
+        TableRegion(
+            bbox=(col_cuts[0], y_top, col_cuts[-1], y_bot),
+            col_cuts=col_cuts,
+            row_cuts=final_rows,
+            page_width=w,
+            page_height=h,
+        )
+    ]
+
+
+def extract_title_block_text(bgr: np.ndarray, ocr_fn) -> str:
+    """Extract text from the bottom-right GOST title block area (основная надпись)."""
+    h, w = bgr.shape[:2]
+    crop = bgr[int(h * 0.72):, int(w * 0.35):]
+    if crop.size == 0:
+        return ""
+    boxes = ocr_fn(crop)
+    return " ".join(b.text for b in boxes)
