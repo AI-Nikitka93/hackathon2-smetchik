@@ -171,21 +171,6 @@ def _find_table_col_cuts_in_band(
     return cleaned
 
 
-def _find_row_cuts_in_region(
-    h_mask: np.ndarray, x1: int, x2: int, y1: int, y2: int, min_cov: float = 0.60
-) -> list[int]:
-    band = h_mask[y1:y2, x1:x2]
-    bw = max(1, x2 - x1)
-    prof = np.sum(band > 0, axis=1) / float(bw)
-    raw = np.where(prof >= min_cov)[0] + y1
-    cuts = _cluster_positions(raw, min_gap=8)
-    cleaned: list[int] = []
-    for c in cuts:
-        if not cleaned or (c - cleaned[-1]) >= 14:
-            cleaned.append(c)
-    return cleaned
-
-
 def _band_metrics(
     v_mask: np.ndarray, y1: int, y2: int, col_cuts: list[int], tol: int = 12
 ) -> tuple[bool, float, int]:

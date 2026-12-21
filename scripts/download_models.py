@@ -43,6 +43,10 @@ FILES = {
         "sha256": "37370895cba74f07da393c4f099a4f8967bb478b068cf541769ab083aae2b822",
         "extract_dict": "ppocrv6_cyr_dict.txt",
     },
+    "PP-LCNet_x1_0_doc_ori.onnx": {
+        "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx",
+        "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+    },
 }
 
 
@@ -162,27 +166,43 @@ def main() -> int:
         # ModelScope CDN rejects empty/default Python-urllib user-agents
         req = urllib.request.Request(info["url"], headers={"User-Agent": "Mozilla/5.0"})
         tmp_path: Path | None = None
+        last_exc: Exception | None = None
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=dest.parent,
-                prefix=f".{dest.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp:
-                tmp_path = Path(tmp.name)
-                total = 0
-                with urllib.request.urlopen(req, timeout=120) as resp:
-                    while True:
-                        chunk = resp.read(1 << 20)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > MAX_DOWNLOAD_BYTES:
-                            raise ValueError(f"Download exceeded {MAX_DOWNLOAD_BYTES} bytes for {name}")
-                        tmp.write(chunk)
-                tmp.flush()
-                os.fsync(tmp.fileno())
+            for attempt in range(1, 4):
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="wb",
+                        dir=dest.parent,
+                        prefix=f".{dest.name}.",
+                        suffix=".tmp",
+                        delete=False,
+                    ) as tmp:
+                        tmp_path = Path(tmp.name)
+                        total = 0
+                        with urllib.request.urlopen(req, timeout=120) as resp:
+                            while True:
+                                chunk = resp.read(1 << 20)
+                                if not chunk:
+                                    break
+                                total += len(chunk)
+                                if total > MAX_DOWNLOAD_BYTES:
+                                    raise ValueError(f"Download exceeded {MAX_DOWNLOAD_BYTES} bytes for {name}")
+                                tmp.write(chunk)
+                        tmp.flush()
+                        os.fsync(tmp.fileno())
+                    last_exc = None
+                    break
+                except (OSError, urllib.error.URLError) as exc:
+                    last_exc = exc
+                    if tmp_path is not None:
+                        tmp_path.unlink(missing_ok=True)
+                        tmp_path = None
+                    if attempt < 3:
+                        import time
+                        print(f"[RETRY {attempt}/2] {name}: {exc}", file=sys.stderr)
+                        time.sleep(1.5 * attempt)
+            if last_exc is not None or tmp_path is None:
+                raise last_exc if last_exc is not None else RuntimeError(f"Download failed for {name}")
             size = tmp_path.stat().st_size
             if info["sha256"] is not None:
                 got = sha256_file(tmp_path)

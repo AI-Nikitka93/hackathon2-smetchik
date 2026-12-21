@@ -611,7 +611,8 @@
     bottom: 2px;
     padding: 0 4px;
     border-radius: 2px;
-    font-size: 9.5px;
+    font-size: 11px;
+    line-height: 1.25;
     font-weight: 700;
     color: #FFFFFF;
     background: var(--ink-3);
@@ -627,7 +628,8 @@
     top: 2px;
     padding: 0 3px;
     border-radius: 2px;
-    font-size: 9.5px;
+    font-size: 11px;
+    line-height: 1.25;
     font-family: var(--font-mono);
     background: var(--thumb-num-bg);
     color: var(--ink-1);
@@ -746,10 +748,12 @@
   }
   table.grid {
     width: 100%;
+    min-width: 720px;
     border-collapse: collapse;
     table-layout: fixed;
     font-size: 12.5px;
   }
+  table.grid.has-cost { min-width: 900px; }
   table.grid thead th {
     position: sticky;
     top: 0;
@@ -899,13 +903,14 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--sp-2) var(--sp-3);
-    padding: var(--sp-2) var(--sp-3);
+    gap: 6px 16px;
+    padding: 6px var(--sp-3);
     background: var(--bg-panel);
     border-top: 1px solid var(--line);
     font-size: 12px;
     color: var(--ink-2);
   }
+  .grid-footer > span { white-space: nowrap; }
   .footer-hint { color: var(--ink-3); font-size: 11.5px; }
   .footer-total {
     font-family: var(--font-mono);
@@ -1044,6 +1049,30 @@
       color: #111827 !important;
       white-space: normal !important;
     }
+    .col-del, #btnAddRow, #btnCancelJob { display: none !important; }
+  }
+  .del-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: var(--r-sm);
+  }
+  .del-btn:hover, .del-btn:focus-visible { color: var(--err); background: var(--err-tint); }
+  .p-chip:focus-visible, .thumb:focus-visible, .qty-missing:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 </style>
 </head>
@@ -1065,6 +1094,7 @@
   </span>
   <span class="top-sep" aria-hidden="true"></span>
   <button class="btn btn-primary btn-sm" id="btnPickPdf" type="button">Открыть PDF / фото</button>
+  <button class="btn btn-sm" id="btnCancelJob" type="button" style="display:none" title="Остановить текущее распознавание">Отменить</button>
   <span class="doc-badge" id="docBadge" style="display:none"></span>
   <input type="file" id="filePdfInput" accept=".pdf,application/pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,image/*" multiple hidden />
   <input type="file" id="filePriceInput" accept=".csv,.txt" hidden />
@@ -1087,7 +1117,7 @@
     <div class="menu-pop" id="exportMenu" role="menu">
       <button class="menu-item" id="btnExportCsvMat" type="button" role="menuitem"><span>CSV для 1С</span><span class="menu-sub">материалы</span></button>
       <button class="menu-item" id="btnExportCsvWrk" type="button" role="menuitem"><span>CSV для сметы</span><span class="menu-sub">ВОР</span></button>
-      <button class="menu-item" id="btnExportJson" type="button" role="menuitem"><span>Исходный JSON</span><span class="menu-sub">answer.json</span></button>
+      <button class="menu-item" id="btnExportJson" type="button" role="menuitem"><span>JSON</span><span class="menu-sub">answer.json</span></button>
     </div>
   </div>
   <span class="top-sep" aria-hidden="true"></span>
@@ -1205,6 +1235,7 @@
       <select class="select-sm" id="pageFilter" title="Фильтр по листу" aria-label="Фильтр по листу"><option value="">Все листы</option></select>
       <select class="select-sm" id="unitFilter" title="Фильтр по единице" aria-label="Фильтр по единице"><option value="">Все ед.</option></select>
       <button class="btn btn-sm" id="btnAnomFilter" type="button" aria-pressed="false">▲ Проверить <span class="mono" id="cntAnom">0</span></button>
+      <button class="btn btn-sm" id="btnAddRow" type="button" title="Добавить пустую строку в текущий раздел">+ Строка</button>
       <div class="filter-spacer"></div>
       <button class="btn btn-sm" id="btnCostToggle" type="button" aria-pressed="false">Расчёт цены</button>
       <select class="select-sm" id="currencySel" aria-label="Валюта расчёта" style="display:none">
@@ -1319,6 +1350,8 @@
     filePdfInput: $("filePdfInput"),
     filePriceInput: $("filePriceInput"),
     btnPickPdf: $("btnPickPdf"),
+    btnCancelJob: $("btnCancelJob"),
+    btnAddRow: $("btnAddRow"),
     btnWelcomePick: $("btnWelcomePick"),
     btnUndo: $("btnUndo"),
     btnRedo: $("btnRedo"),
@@ -1460,6 +1493,34 @@
       }
       return true;
     }
+    if (action.type === "add_row") {
+      const arr = action.section === "materials" ? state.materials : state.works;
+      if (isUndo) {
+        const idx = arr.findIndex((x) => x._id === action.row._id);
+        if (idx >= 0) arr.splice(idx, 1);
+        state.auditLog = state.auditLog.filter((e) => e !== action.auditEntry);
+      } else {
+        if (!arr.some((x) => x._id === action.row._id)) arr.push(action.row);
+        if (!state.auditLog.includes(action.auditEntry)) state.auditLog.unshift(action.auditEntry);
+      }
+      populateFilters();
+      return true;
+    }
+    if (action.type === "delete_row") {
+      const arr = action.section === "materials" ? state.materials : state.works;
+      if (isUndo) {
+        if (!arr.some((x) => x._id === action.row._id)) {
+          arr.splice(Math.min(action.index, arr.length), 0, action.row);
+        }
+        state.auditLog = state.auditLog.filter((e) => e !== action.auditEntry);
+      } else {
+        const idx = arr.findIndex((x) => x._id === action.row._id);
+        if (idx >= 0) arr.splice(idx, 1);
+        if (!state.auditLog.includes(action.auditEntry)) state.auditLog.unshift(action.auditEntry);
+      }
+      populateFilters();
+      return true;
+    }
     if (action.type === "verify") {
       const r = findRow(action.id, action.section);
       if (!r) return false;
@@ -1470,6 +1531,10 @@
       for (const ch of action.changes) {
         const r = findRow(ch.id, ch.section);
         if (r) r.price = isUndo ? ch.before : ch.after;
+      }
+      if (action.auditEntry) {
+        if (isUndo) state.auditLog = state.auditLog.filter((e) => e !== action.auditEntry);
+        else if (!state.auditLog.includes(action.auditEntry)) state.auditLog.unshift(action.auditEntry);
       }
       return true;
     }
@@ -1715,6 +1780,9 @@
     parts.push(header);
     for (const f of files) {
       const nameBytes = enc.encode(f.name);
+      if (nameBytes.length < 1 || nameBytes.length > 512) {
+        throw new Error(`Слишком длинное имя файла (${nameBytes.length} байт): ${f.name}`);
+      }
       const imgBytes = new Uint8Array(await f.arrayBuffer());
       const nameLen = new Uint8Array(2);
       new DataView(nameLen.buffer).setUint16(0, nameBytes.length, false);
@@ -1725,9 +1793,36 @@
     return new Blob(parts, { type: "application/octet-stream" });
   }
 
+  function hasUnsavedChanges() {
+    return state.auditLog.length > 0;
+  }
+
+  function confirmReplaceDocument(actionLabel) {
+    if (state.status === "running") {
+      return window.confirm(`Идёт распознавание. Остановить его и ${actionLabel}?`);
+    }
+    if (hasUnsavedChanges()) {
+      return window.confirm(`Есть несохранённые ручные правки (${state.auditLog.length}). Продолжить и ${actionLabel}?`);
+    }
+    return true;
+  }
+
+  async function cancelActiveJob() {
+    if (!state.jobId || state.status !== "running") return;
+    try {
+      await apiFetch(`/api/jobs/${encodeURIComponent(state.jobId)}/cancel`, { method: "POST" });
+    } catch (err) {
+      console.warn("cancel:", err);
+    }
+  }
+
   async function startUpload(fileOrList) {
     const files = Array.isArray(fileOrList) ? fileOrList.filter(Boolean) : (fileOrList ? [fileOrList] : []);
     if (!files.length) return;
+    if (!confirmReplaceDocument("загрузить другой документ")) return;
+    if (state.status === "running" && state.jobId) {
+      await cancelActiveJob();
+    }
     const pdfs = files.filter(isPdfFile);
     const imgs = files.filter(isImageFile);
     const others = files.filter((f) => !isPdfFile(f) && !isImageFile(f));
@@ -1843,6 +1938,7 @@
     clearInterval(state.pollTimer);
     clearInterval(state.tickTimer);
     state.status = "error";
+    el.btnCancelJob.style.display = "none";
     el.pipelineStatusText.textContent = `Ошибка: ${msg}`;
     el.pipelineStatusText.classList.add("p-status-err");
     showToast(msg, true);
@@ -1882,6 +1978,7 @@
     el.pipelineStrip.classList.add("visible");
     el.pipelineStatusText.classList.remove("p-status-err");
     el.pipelineStatusText.textContent = "Инициализация локального OCR...";
+    el.btnCancelJob.style.display = "inline-flex";
     setExportsEnabled(false);
     renderPipeline();
     renderFilmstrip();
@@ -1930,6 +2027,7 @@
           clearInterval(state.pollTimer);
           clearInterval(state.tickTimer);
           state.status = "done";
+          el.btnCancelJob.style.display = "none";
           state.elapsed = data.elapsed_s || ((performance.now() - state.startedAt) / 1000);
           state.rawAnswerJson = data.raw_answer_json || "";
           state.materials = decorateRows(data.result?.materials || [], "materials");
@@ -1970,6 +2068,7 @@
           clearInterval(state.pollTimer);
           clearInterval(state.tickTimer);
           state.status = "error";
+          el.btnCancelJob.style.display = "none";
           el.pipelineStatusText.textContent = `Ошибка: ${data.error || "сбой обработки"}`;
           el.pipelineStatusText.classList.add("p-status-err");
           showToast(data.error || "Ошибка обработки PDF", true);
@@ -2011,25 +2110,27 @@
       const ev = byPage.get(p);
       const sel = p === state.selectedPage ? "selected" : "";
       if (!ev) {
-        chips.push(`<div class="p-chip pending ${sel}" data-page="${p}"><span class="dot"></span><span class="mono">P${p}</span></div>`);
+        chips.push(`<div class="p-chip pending ${sel}" data-page="${p}" role="button" tabindex="0"><span class="dot"></span><span class="mono">P${p}</span></div>`);
       } else {
         const k = ev.kind || "no_table";
         const kLabel = k === "materials" ? "Мат." : k === "works" ? "Раб." : k === "ignore" ? "Игнор" : "Нет табл.";
         const extra = ev.rows !== null && ev.rows !== undefined ? ` (${ev.rows})` : "";
         chips.push(
-          `<div class="p-chip kind-${k} ${sel}" data-page="${p}" title="Поворот ${ev.rot}°, наклон ${ev.skew}°, ${escapeHtml(ev.detail || "")}">` +
+          `<div class="p-chip kind-${k} ${sel}" data-page="${p}" role="button" tabindex="0" title="Поворот ${ev.rot}°, наклон ${ev.skew}°, ${escapeHtml(ev.detail || "")}">` +
           `<span class="dot"></span><span class="mono">P${p}</span> · ${kLabel}${extra}</div>`
         );
       }
     }
     el.pipelineChips.innerHTML = chips.join("");
     el.pipelineChips.querySelectorAll(".p-chip").forEach((c) => {
-      c.addEventListener("click", () => {
+      const go = () => {
         state.selectedPage = Number(c.dataset.page);
         renderPipeline();
         renderFilmstrip();
         renderScan(true);
-      });
+      };
+      c.addEventListener("click", go);
+      c.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
     });
   }
 
@@ -2050,23 +2151,25 @@
         const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(ov.file)}?token=${encodeURIComponent(TOKEN)}`;
         const tag = ov.kind === "materials" ? "М" : ov.kind === "works" ? "Р" : "—";
         html.push(
-          `<div class="thumb ${active}" data-page="${p}" title="Стр. ${p}">` +
+          `<div class="thumb ${active}" data-page="${p}" role="button" tabindex="0" aria-label="Стр. ${p}" title="Стр. ${p}">` +
           `<img src="${src}" alt="Стр. ${p}" />` +
           `<span class="thumb-num">${p}</span>` +
           `<span class="thumb-tag ${ov.kind}">${tag}</span></div>`
         );
       } else {
-        html.push(`<div class="thumb ${active}" data-page="${p}" title="Стр. ${p} (нет таблицы)"><span class="thumb-label">P${p}</span></div>`);
+        html.push(`<div class="thumb ${active}" data-page="${p}" role="button" tabindex="0" aria-label="Стр. ${p} (нет таблицы)" title="Стр. ${p} (нет таблицы)"><span class="thumb-label">P${p}</span></div>`);
       }
     }
     el.filmstrip.innerHTML = html.join("");
     el.filmstrip.querySelectorAll(".thumb").forEach((t) => {
-      t.addEventListener("click", () => {
+      const go = () => {
         state.selectedPage = Number(t.dataset.page);
         renderPipeline();
         renderFilmstrip();
         renderScan(true);
-      });
+      };
+      t.addEventListener("click", go);
+      t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
     });
   }
 
@@ -2183,6 +2286,7 @@
     el.pageFilter.style.display = (isMatOrWrk || isUnres) ? "" : "none";
     el.unitFilter.style.display = state.tab === "audit" ? "none" : "";
     el.btnAnomFilter.style.display = isMatOrWrk ? "" : "none";
+    el.btnAddRow.style.display = isMatOrWrk ? "" : "none";
     el.currencySel.style.display = (state.showCost && !isUnres) ? "" : "none";
     el.btnLoadPrice.style.display = (state.showCost && !isUnres) ? "" : "none";
     el.unresolvedBanner.style.display = isUnres ? "block" : "none";
@@ -2205,32 +2309,37 @@
     const showCost = state.showCost;
     const cur = state.currency;
 
+    const tbl = document.getElementById("gridTable");
+    if (tbl) tbl.classList.toggle("has-cost", showCost);
+    el.btnAddRow.style.display = isMatOrWrk ? "" : "none";
     if (section === "materials") {
       el.gridHead.innerHTML = `<tr>
-        <th class="ctr col-check" style="width:38px" title="Проверено">✓</th>
-        <th class="ctr" style="width:44px">Стр.</th>
-        <th style="width:54px">Поз.</th>
-        <th style="width:auto">Наименование</th>
-        <th style="width:170px">Марка / ГОСТ</th>
-        <th style="width:68px">Ед.</th>
-        <th class="num" style="width:76px">Кол-во</th>
-        ${showCost ? `<th class="num" style="width:94px">Цена, ${cur}</th><th class="num" style="width:106px">Сумма, ${cur}</th>` : ""}
-        <th class="ctr col-anom" style="width:36px" title="Предупреждения и ошибки распознавания">▲</th>
+        <th class="ctr col-check" style="width:36px" title="Проверено">✓</th>
+        <th class="ctr" style="width:42px">Стр.</th>
+        <th style="width:48px">Поз.</th>
+        <th style="width:auto;min-width:210px">Наименование</th>
+        <th style="width:144px">Марка / ГОСТ</th>
+        <th style="width:54px">Ед.</th>
+        <th class="num" style="width:68px">Кол-во</th>
+        ${showCost ? `<th class="num" style="width:86px">Цена, ${cur}</th><th class="num" style="width:94px">Сумма, ${cur}</th>` : ""}
+        <th class="ctr col-anom" style="width:32px" title="Предупреждения и ошибки распознавания">▲</th>
+        <th class="ctr col-del" style="width:30px" title="Удалить строку"></th>
       </tr>`;
     } else {
       el.gridHead.innerHTML = `<tr>
-        <th class="ctr col-check" style="width:38px" title="Проверено">✓</th>
-        <th class="ctr" style="width:44px">Стр.</th>
-        <th style="width:auto">Наименование работ</th>
-        <th style="width:76px">Ед.</th>
-        <th class="num" style="width:76px">Кол-во</th>
-        ${showCost ? `<th class="num" style="width:94px">Цена, ${cur}</th><th class="num" style="width:106px">Сумма, ${cur}</th>` : ""}
-        <th class="ctr col-anom" style="width:36px" title="Предупреждения и ошибки распознавания">▲</th>
+        <th class="ctr col-check" style="width:36px" title="Проверено">✓</th>
+        <th class="ctr" style="width:42px">Стр.</th>
+        <th style="width:auto;min-width:220px">Наименование работ</th>
+        <th style="width:64px">Ед.</th>
+        <th class="num" style="width:68px">Кол-во</th>
+        ${showCost ? `<th class="num" style="width:86px">Цена, ${cur}</th><th class="num" style="width:94px">Сумма, ${cur}</th>` : ""}
+        <th class="ctr col-anom" style="width:32px" title="Предупреждения и ошибки распознавания">▲</th>
+        <th class="ctr col-del" style="width:30px" title="Удалить строку"></th>
       </tr>`;
     }
 
     if (!rows.length) {
-      const cols = (section === "materials" ? 8 : 6) + (showCost ? 2 : 0);
+      const cols = (section === "materials" ? 9 : 7) + (showCost ? 2 : 0);
       const totalInSection = (section === "materials" ? state.materials : state.works).length;
       const emptyMsg = state.status === "running"
         ? "Обработка документа… строки появятся по завершении."
@@ -2265,17 +2374,19 @@
       const anomSym = hasErr ? "✕" : "▲";
       const anomCell = `<td class="ctr col-anom" title="${escapeHtml(anomTitle)}">${anoms.length ? `<span class="anom-badge ${hasErr ? "err" : ""}" role="img" aria-label="${escapeHtml(anomTitle)}">${anomSym}</span>` : ""}</td>`;
 
+      const delCell = `<td class="ctr col-del"><button class="del-btn" type="button" data-del="${r._id}" aria-label="Удалить строку" title="Удалить строку">×</button></td>`;
       if (section === "materials") {
         return `<tr class="${sel} ${ver}" data-id="${r._id}" data-page="${r.page}">
           ${checkCell}
           <td class="ctr mono">${r.page}</td>
-          <td class="mono">${escapeHtml(r.pos)}</td>
+          ${cell("pos", r.pos ? escapeHtml(r.pos) : `<span class="muted">—</span>`, "mono")}
           ${cell("name", escapeHtml(r.name), "wrap")}
           ${cell("mark", r.mark ? escapeHtml(r.mark) : `<span class="muted">—</span>`, "mono")}
           ${cell("unit", escapeHtml(r.unit), "mono")}
           ${cell("qty", fmtQty(r.qty), "num")}
           ${showCost ? `${cell("price", r.price !== null ? fmtNum(r.price, 2) : `<span class="muted">—</span>`, "num")}<td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
           ${anomCell}
+          ${delCell}
         </tr>`;
       }
       return `<tr class="${sel} ${ver}" data-id="${r._id}" data-page="${r.page}">
@@ -2286,13 +2397,14 @@
         ${cell("qty", fmtQty(r.qty), "num")}
         ${showCost ? `${cell("price", r.price !== null ? fmtNum(r.price, 2) : `<span class="muted">—</span>`, "num")}<td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
         ${anomCell}
+        ${delCell}
       </tr>`;
     }).join("");
     el.gridBody.innerHTML = bodyHtml;
 
     el.gridBody.querySelectorAll("tr").forEach((tr) => {
       tr.addEventListener("click", (e) => {
-        if (e.target.closest(".check-btn") || e.target.closest(".cell-edit-input")) return;
+        if (e.target.closest(".check-btn") || e.target.closest(".del-btn") || e.target.closest(".cell-edit-input")) return;
         selectRow(tr.dataset.id, section);
       });
     });
@@ -2300,6 +2412,12 @@
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         toggleVerify(btn.dataset.check, section);
+      });
+    });
+    el.gridBody.querySelectorAll(".del-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deleteRow(btn.dataset.del, section);
       });
     });
     el.gridBody.querySelectorAll("td[data-field]").forEach((td) => {
@@ -2389,8 +2507,18 @@
         });
         populateFilters();
         if (state.unresolved.length === 0) {
+          state.search = "";
+          state.pageFilter = "";
+          state.unitFilter = "";
+          state.onlyAnomalies = false;
+          el.searchInput.value = "";
+          el.pageFilter.value = "";
+          el.unitFilter.value = "";
+          el.btnAnomFilter.classList.remove("warn-active");
+          el.btnAnomFilter.setAttribute("aria-pressed", "false");
           setActiveTab(u.section);
         }
+        state.selectedRowKey = promoted._id;
         renderGrid();
         showToast(`Строка добавлена в «${u.section === "materials" ? "Материалы" : "Работы"}» (кол-во: ${parsed})`);
         return;
@@ -2447,7 +2575,7 @@
           <td class="wrap" data-ufield="name" data-uid="${u._id}" title="Двойной клик для правки">${escapeHtml(u.name)}</td>
           <td class="mono" data-ufield="mark" data-uid="${u._id}" title="Двойной клик для правки">${u.mark ? escapeHtml(u.mark) : `<span class="muted">—</span>`}</td>
           <td class="mono" data-ufield="unit" data-uid="${u._id}" title="Двойной клик для правки">${escapeHtml(u.unit)}</td>
-          <td class="num mono qty-missing" data-ufield="qty" data-uid="${u._id}" title="Нажмите, чтобы ввести количество и перенести строку в смету">?</td>
+          <td class="num mono qty-missing" data-ufield="qty" data-uid="${u._id}" role="button" tabindex="0" title="Нажмите, чтобы ввести количество и перенести строку в смету">?</td>
           <td class="wrap muted">${escapeHtml(u.reason)}</td>
         </tr>`;
       }).join("");
@@ -2475,6 +2603,13 @@
         td.addEventListener("dblclick", (e) => {
           e.stopPropagation();
           startEditUnresolvedCell(td, td.dataset.uid, "qty");
+        });
+        td.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            startEditUnresolvedCell(td, td.dataset.uid, "qty");
+          }
         });
       });
       el.gridBody.querySelectorAll("td[data-ufield]").forEach((td) => {
@@ -2588,6 +2723,66 @@
     renderScan(pageChanged, label);
     const thumb = el.filmstrip.querySelector(`.thumb[data-page="${r.page}"]`);
     if (thumb) thumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }
+
+  function addManualRow() {
+    if (state.tab !== "materials" && state.tab !== "works") return;
+    const section = state.tab;
+    const row = {
+      _id: `${section[0]}_m${state.nextRowSeq++}`,
+      _section: section,
+      page: Number(state.selectedPage) || 1,
+      pos: section === "materials" ? String(state.materials.length + 1) : "",
+      name: "Новая позиция",
+      mark: "",
+      unit: "шт",
+      qty: 1,
+      price: null,
+      status: "verified",
+      edited: true,
+      orig: { pos: "", name: "—", mark: "", unit: "шт", qty: 0 },
+      editedFields: { name: true },
+    };
+    const arr = section === "materials" ? state.materials : state.works;
+    arr.push(row);
+    const auditEntry = {
+      section: section === "materials" ? "Материалы" : "Работы",
+      row_label: row.pos || `Стр. ${row.page}`,
+      field: "строка",
+      before: "—",
+      after: "Добавлена вручную",
+      ts: new Date().toLocaleTimeString("ru-RU"),
+    };
+    state.auditLog.unshift(auditEntry);
+    pushUndo({ type: "add_row", section, row, auditEntry });
+    state.selectedRowKey = row._id;
+    populateFilters();
+    renderGrid();
+    const tr = el.gridBody.querySelector(`tr[data-id="${CSS.escape(row._id)}"]`);
+    const tdName = tr && tr.querySelector('td[data-field="name"]');
+    if (tdName) startEditCell(tdName, row._id, "name", section);
+  }
+
+  function deleteRow(id, section) {
+    const arr = section === "materials" ? state.materials : state.works;
+    const idx = arr.findIndex((x) => x._id === id);
+    if (idx < 0) return;
+    const row = arr[idx];
+    arr.splice(idx, 1);
+    const auditEntry = {
+      section: section === "materials" ? "Материалы" : "Работы",
+      row_label: row.pos || `Стр. ${row.page}`,
+      field: "строка",
+      before: `${row.name} (${row.qty} ${row.unit})`,
+      after: "Удалена вручную",
+      ts: new Date().toLocaleTimeString("ru-RU"),
+    };
+    state.auditLog.unshift(auditEntry);
+    pushUndo({ type: "delete_row", section, index: idx, row, auditEntry });
+    if (state.selectedRowKey === id) state.selectedRowKey = null;
+    populateFilters();
+    renderGrid();
+    showToast("Строка удалена (Ctrl+Z — вернуть)");
   }
 
   function toggleVerify(id, section) {
@@ -2762,20 +2957,59 @@
   }
 
   function exportJson() {
-    const content = (state.auditLog.length === 0 && state.rawAnswerJson)
+    const isPristine = state.auditLog.length === 0 && !!state.rawAnswerJson;
+    const content = isPristine
       ? state.rawAnswerJson
       : JSON.stringify({
         materials: state.materials.map(({ page, pos, name, mark, unit, qty }) => ({ page, pos, name, mark, unit, qty })),
         works: state.works.map(({ page, name, unit, qty }) => ({ page, name, unit, qty })),
       }, null, 2) + "\n";
     downloadBlob(new Blob([content], { type: "application/json;charset=utf-8" }), "answer.json");
-    showToast("Эталонный answer.json сохранён");
+    showToast(isPristine ? "Исходный answer.json сохранён" : "Изменённый answer.json сохранён (без цен)");
+  }
+
+  function decodeCsvBytes(buf) {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    } catch (_err) {
+      return new TextDecoder("windows-1251").decode(buf);
+    }
+  }
+
+  function parseCsvLine(line, delim) {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === delim) {
+        out.push(cur);
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
   }
 
   function applyPriceCsv(text) {
     const map = new Map();
-    for (const line of text.split(/\r?\n/)) {
-      const parts = line.split(/[;\t]/);
+    for (const rawLine of String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+      if (!rawLine.trim()) continue;
+      const delim = rawLine.includes(";") ? ";" : "\t";
+      const parts = parseCsvLine(rawLine, delim);
       if (parts.length < 2) continue;
       const key = parts[0].trim().toLowerCase();
       const val = Number(parts[1].trim().replace(/\s+/g, "").replace(",", "."));
@@ -2799,7 +3033,16 @@
       }
     }
     if (changes.length) {
-      pushUndo({ type: "price_batch", changes });
+      const auditEntry = {
+        section: "Прайс CSV",
+        row_label: `${changes.length} поз.`,
+        field: "price",
+        before: "пакет",
+        after: `импорт (${map.size} ключей)`,
+        ts: new Date().toLocaleTimeString("ru-RU"),
+      };
+      state.auditLog.unshift(auditEntry);
+      pushUndo({ type: "price_batch", changes, auditEntry });
     }
     state.showCost = true;
     savePrefs();
@@ -2818,6 +3061,8 @@
   applySavedPrefs();
 
   el.btnPickPdf.addEventListener("click", () => el.filePdfInput.click());
+  el.btnCancelJob.addEventListener("click", cancelActiveJob);
+  el.btnAddRow.addEventListener("click", addManualRow);
   el.btnWelcomePick.addEventListener("click", () => el.filePdfInput.click());
   el.filePdfInput.addEventListener("change", () => {
     const files = Array.from(el.filePdfInput.files || []);
@@ -2844,9 +3089,18 @@
   el.btnExportJson.addEventListener("click", () => { el.exportMenu.classList.remove("open"); exportJson(); });
   el.btnPrint.addEventListener("click", () => window.print());
   el.btnShutdown.addEventListener("click", async () => {
+    if (!confirmReplaceDocument("закрыть программу")) return;
     try { await apiFetch("/api/shutdown", { method: "POST" }); } catch (err) { console.warn("shutdown:", err); }
+    state.auditLog = [];
+    state.status = "idle";
     window.close();
     document.body.innerHTML = `<div style="padding:48px;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink-1);">Локальный сервер «Сметчик» остановлен. Это окно можно закрыть.</div>`;
+  });
+  window.addEventListener("beforeunload", (e) => {
+    if (hasUnsavedChanges() || state.status === "running") {
+      e.preventDefault();
+      e.returnValue = "";
+    }
   });
 
   document.querySelectorAll(".tab").forEach((t) => {
@@ -2890,7 +3144,7 @@
   el.btnLoadPrice.addEventListener("click", () => el.filePriceInput.click());
   el.filePriceInput.addEventListener("change", async () => {
     const f = el.filePriceInput.files[0];
-    if (f) applyPriceCsv(await f.text());
+    if (f) applyPriceCsv(decodeCsvBytes(await f.arrayBuffer()));
     el.filePriceInput.value = "";
   });
 
@@ -2976,6 +3230,12 @@
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && el.exportMenu.classList.contains("open")) {
+      el.exportMenu.classList.remove("open");
+      el.btnMoreExport.setAttribute("aria-expanded", "false");
+      el.btnMoreExport.focus();
+      return;
+    }
     const inField = e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA";
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && key === "f") {

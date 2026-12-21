@@ -22,6 +22,8 @@ from smetchik.scorer import evaluate_answer
 from smetchik.table_detector import _strip_outer_margin_cols, detect_tables
 from generate_synthetic_pdfs import generate_blank_pdf, generate_synthetic_project
 
+ROOT = Path(__file__).resolve().parent.parent
+
 
 def _cell(text: str, centered: bool = False) -> TableCell:
     if centered:
@@ -459,25 +461,27 @@ def test_erase_grid_lines_short_table_and_clean_text_delta():
 
 
 def test_pdf_loader_respects_vector_redaction(tmp_path: Path):
-    import cv2
-    import pymupdf as fitz
+    import sys
     import numpy as np
+    from PIL import Image
+    from pypdf import PdfWriter
     from smetchik.pdf_loader import load_pdf_pages
 
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from pdf_build import add_rgb_image_page, add_vector_rect_overlay
+
     pdf = tmp_path / "redacted.pdf"
-    doc = fitz.open()
-    page = doc.new_page(width=400, height=400)
-    white = np.full((400, 400, 3), 255, dtype=np.uint8)
-    ok, buf = cv2.imencode(".png", white)
-    assert ok
-    page.insert_image(fitz.Rect(0, 0, 400, 400), stream=buf.tobytes())
-    page.draw_rect(fitz.Rect(100, 100, 220, 220), color=(0, 0, 0), fill=(0, 0, 0))
-    doc.save(str(pdf))
-    doc.close()
+    writer = PdfWriter()
+    page = add_rgb_image_page(writer, Image.fromarray(np.full((400, 400, 3), 255, dtype=np.uint8)), dpi=72.0)
+    add_vector_rect_overlay(writer, page, 100, 100, 120, 120, fill_rgb=(0.0, 0.0, 0.0))
+    with pdf.open("wb") as fh:
+        writer.write(fh)
 
     loaded = load_pdf_pages(pdf, render_dpi=72)
     assert len(loaded) == 1 and loaded[0].source == "rendered"
-    assert int(loaded[0].image[150, 150].max()) < 10
+    assert int(loaded[0].image[250, 150].max()) < 10
 
 
 def test_detect_tables_multi_table_and_tall_merged_row():
@@ -585,8 +589,13 @@ def test_cli_invalid_args_and_output_dir(tmp_path, capsys):
 
 def test_cli_bad_pdfs_concise_errors(tmp_path, capsys):
     """Missing, empty, corrupt, and encrypted PDFs exit 1 with concise error (no traceback)."""
-    import pymupdf
+    import sys
     import solve
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from pdf_build import write_encrypted_pdf
 
     out = tmp_path / "out.json"
     empty_pdf = tmp_path / "empty.pdf"
@@ -596,13 +605,7 @@ def test_cli_bad_pdfs_concise_errors(tmp_path, capsys):
     base_pdf = tmp_path / "base.pdf"
     generate_blank_pdf(base_pdf)
     locked_pdf = tmp_path / "locked.pdf"
-    with pymupdf.open(str(base_pdf)) as doc:
-        doc.save(
-            str(locked_pdf),
-            encryption=pymupdf.PDF_ENCRYPT_AES_256,
-            owner_pw="owner-secret",
-            user_pw="reader-secret",
-        )
+    write_encrypted_pdf(base_pdf, locked_pdf, user_pw="reader-secret", owner_pw="owner-secret")
 
     for bad in (tmp_path / "missing.pdf", empty_pdf, corrupt_pdf, locked_pdf):
         rc = solve.main([str(bad), str(out)])
@@ -653,14 +656,15 @@ def test_ocr_engine_rejects_corrupted_model_sha256(tmp_path):
 
 
 def test_pdf_loader_rejects_oversized_render_before_allocation(tmp_path):
-    """Oversized PDF page within allowed DPI must fail before get_pixmap allocates RAM."""
-    import pymupdf
+    """Oversized PDF page within allowed DPI must fail before render allocates RAM."""
+    from pypdf import PdfWriter
     from smetchik.pdf_loader import load_pdf_pages
 
     pdf = tmp_path / "huge_page.pdf"
-    with pymupdf.open() as doc:
-        doc.new_page(width=2384, height=3370)  # A0 at 600 DPI -> ~558 MP
-        doc.save(str(pdf))
+    writer = PdfWriter()
+    writer.add_blank_page(width=2384, height=3370)  # A0 at 600 DPI -> ~558 MP
+    with pdf.open("wb") as fh:
+        writer.write(fh)
 
     with pytest.raises(ValueError, match="exceeds 120000000 pixels"):
         load_pdf_pages(pdf, render_dpi=600)
@@ -668,14 +672,15 @@ def test_pdf_loader_rejects_oversized_render_before_allocation(tmp_path):
 
 def test_pdf_loader_streaming_and_max_pages(tmp_path):
     """iter_pdf_pages yields lazily and enforces max_pages."""
-    import pymupdf
+    from pypdf import PdfWriter
     from smetchik.pdf_loader import iter_pdf_pages
 
     pdf = tmp_path / "three_pages.pdf"
-    with pymupdf.open() as doc:
-        for _ in range(3):
-            doc.new_page(width=200, height=200)
-        doc.save(str(pdf))
+    writer = PdfWriter()
+    for _ in range(3):
+        writer.add_blank_page(width=200, height=200)
+    with pdf.open("wb") as fh:
+        writer.write(fh)
 
     gen = iter_pdf_pages(pdf, render_dpi=72, max_pages=5)
     first = next(gen)
@@ -748,14 +753,14 @@ def test_debug_dir_preserves_unrelated_files_without_sentinel(tmp_path):
 
 
 def test_cli_version_and_runtime_error_handling(tmp_path, monkeypatch, capsys):
-    """--version exits 0 with smetchik 1.0.0; RuntimeError exits 1 cleanly without traceback."""
+    """--version exits 0 with smetchik 1.1.0; RuntimeError exits 1 cleanly without traceback."""
     import solve
     import smetchik.pipeline as pl
 
     with pytest.raises(SystemExit) as exc_info:
         solve.main(["--version"])
     assert exc_info.value.code == 0
-    assert "smetchik 1.0.0" in capsys.readouterr().out
+    assert "smetchik 1.1.0" in capsys.readouterr().out
 
     pdf = tmp_path / "blank.pdf"
     out = tmp_path / "out.json"
@@ -1328,12 +1333,17 @@ def test_materials_case3_does_not_merge_distinct_unit_rows():
 
 def test_pdf_loader_rejects_svg_gif_truncated_and_flattens_alpha(tmp_path: Path):
     """Non-PDF formats (.svg, .gif) and truncated PDFs raise ValueError (CLI exit 1); embedded RGBA composites over white."""
-    import io
-    import pymupdf as fitz
+    import sys
     import pytest
     from PIL import Image
+    from pypdf import PdfWriter
     from smetchik.pdf_loader import iter_pdf_pages
     import solve
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from pdf_build import add_rgb_image_page, add_vector_rect_overlay
 
     svg = tmp_path / "vector.svg"
     svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', encoding="utf-8")
@@ -1349,12 +1359,12 @@ def test_pdf_loader_rejects_svg_gif_truncated_and_flattens_alpha(tmp_path: Path)
 
     # Valid 3-page PDF truncated to 33% (no %%EOF, broken xref)
     full_pdf = tmp_path / "full.pdf"
-    doc = fitz.open()
+    writer = PdfWriter()
     for _ in range(3):
-        p = doc.new_page(width=200, height=200)
-        p.draw_rect(fitz.Rect(10, 10, 190, 190), color=(0, 0, 0), fill=(0.9, 0.9, 0.9))
-    doc.save(str(full_pdf), expand=False)
-    doc.close()
+        p = writer.add_blank_page(width=200, height=200)
+        add_vector_rect_overlay(writer, p, 10, 10, 180, 180, fill_rgb=(0.9, 0.9, 0.9))
+    with full_pdf.open("wb") as fh:
+        writer.write(fh)
     raw = full_pdf.read_bytes()
     trunc = tmp_path / "trunc.pdf"
     trunc.write_bytes(raw[: len(raw) // 3])
@@ -1362,16 +1372,13 @@ def test_pdf_loader_rejects_svg_gif_truncated_and_flattens_alpha(tmp_path: Path)
         list(iter_pdf_pages(trunc))
     assert solve.main([str(trunc), str(tmp_path / "trunc.json")]) == 1
 
-    # Single transparent RGBA PNG embedded natively in PDF must flatten to white, not black
+    # Single transparent RGBA PNG embedded with /SMask in PDF must flatten to white, not black
     alpha_pdf = tmp_path / "alpha_native.pdf"
     rgba = Image.new("RGBA", (120, 80), (0, 0, 0, 0))
-    buf = io.BytesIO()
-    rgba.save(buf, format="PNG")
-    adoc = fitz.open()
-    ap = adoc.new_page(width=120, height=80)
-    ap.insert_image(fitz.Rect(0, 0, 120, 80), stream=buf.getvalue())
-    adoc.save(str(alpha_pdf))
-    adoc.close()
+    aw = PdfWriter()
+    add_rgb_image_page(aw, rgba, dpi=72.0, preserve_alpha=True)
+    with alpha_pdf.open("wb") as fh:
+        aw.write(fh)
     loaded = list(iter_pdf_pages(alpha_pdf))
     assert len(loaded) == 1 and loaded[0].source == "rendered"
     assert int(loaded[0].image.mean()) == 255
@@ -1387,25 +1394,23 @@ def test_normalize_unit_100rm_and_glued_summary_row():
 
 def test_run_pipeline_independent_pages_isolates_carry_over(tmp_path: Path):
     """With independent_pages=True, page 1 incomplete row / header state does not bleed onto page 2."""
-    import pymupdf as fitz
+    from pypdf import PdfReader, PdfWriter
     from generate_synthetic_pdfs import generate_synthetic_project
 
     sample = tmp_path / "two_sheets.pdf"
     generate_synthetic_project(sample, noisy=False)
-    # Build a synthetic 2-page PDF: duplicate page 1 twice with independent_pages=True
+    src = PdfReader(str(sample))
     dup = tmp_path / "dup.pdf"
-    with fitz.open(str(sample)) as src:
-        out = fitz.open()
-        out.insert_pdf(src, from_page=0, to_page=0)
-        out.insert_pdf(src, from_page=0, to_page=0)
-        out.save(str(dup))
-        out.close()
+    dw = PdfWriter()
+    dw.add_page(src.pages[0])
+    dw.add_page(src.pages[0])
+    with dup.open("wb") as fh:
+        dw.write(fh)
     one_sheet = tmp_path / "one.pdf"
-    with fitz.open(str(sample)) as src:
-        out = fitz.open()
-        out.insert_pdf(src, from_page=0, to_page=0)
-        out.save(str(one_sheet))
-        out.close()
+    ow = PdfWriter()
+    ow.add_page(src.pages[0])
+    with one_sheet.open("wb") as fh:
+        ow.write(fh)
 
     single = run_pipeline(one_sheet, independent_pages=True)
     both = run_pipeline(dup, independent_pages=True)
@@ -1450,24 +1455,27 @@ def test_normalize_unit_greek_kappa_ynak_glued_qty_and_border_clean():
 
 
 def test_pdf_loader_uint16_png_validate_trunc_and_debug_manifest_on_error(tmp_path: Path, monkeypatch):
-    """16-bit PNG decodes as uint8, validate_pdf_file rejects truncated PDF, .smetchik_debug writes on abort."""
-    import cv2
+    """16-bit image decodes as uint8, validate_pdf_file rejects truncated PDF, .smetchik_debug writes on abort."""
+    import sys
     import numpy as np
-    import pymupdf as fitz
+    from PIL import Image
+    from pypdf import PdfWriter
     import pytest
     import smetchik.pipeline as pl
     from smetchik.pdf_loader import iter_pdf_pages, validate_pdf_file
 
-    # 1. 16-bit grayscale PNG embedded natively in PDF
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from pdf_build import add_rgb_image_page
+
+    # 1. 16-bit grayscale image embedded natively in PDF
     arr16 = np.full((80, 120), 65535, dtype=np.uint16)
-    ok, png16 = cv2.imencode(".png", arr16)
-    assert ok
     pdf16 = tmp_path / "u16.pdf"
-    doc = fitz.open()
-    p = doc.new_page(width=120, height=80)
-    p.insert_image(fitz.Rect(0, 0, 120, 80), stream=png16.tobytes())
-    doc.save(str(pdf16))
-    doc.close()
+    w16 = PdfWriter()
+    add_rgb_image_page(w16, Image.fromarray(arr16), dpi=72.0)
+    with pdf16.open("wb") as fh:
+        w16.write(fh)
     loaded = list(iter_pdf_pages(pdf16))
     assert len(loaded) == 1 and loaded[0].image.dtype == np.uint8 and int(loaded[0].image.mean()) == 255
 
@@ -1501,3 +1509,87 @@ def test_pdf_loader_uint16_png_validate_trunc_and_debug_manifest_on_error(tmp_pa
     with pytest.raises(RuntimeError, match="simulated abort"):
         pl.run_pipeline(sample, debug_dir=dbg)
     assert (dbg / ".smetchik_debug").is_file()
+
+
+def test_v110_allcaps_unnumbered_works_valid_unit_and_doc_ori_fallback(tmp_path: Path):
+    import sys
+    import cv2
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+    from smetchik.preprocess import detect_orientation
+    import solve
+
+    # 1. Unnumbered ALL-CAPS material WITH mark + valid unit/qty -> kept
+    #    Section heading with prefix '2. ' or without mark -> skipped
+    m_roles = {"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6}
+    m_rows = [
+        ParsedRow([_cell(""), _cell("КАБЕЛЬ СИЛОВОЙ ВВГНГ-LS"), _cell("ВВГнг"), _cell(""), _cell(""), _cell("м"), _cell("100")]),
+        ParsedRow([_cell(""), _cell("2. ТРУБЫ И ИЗДЕЛИЯ"), _cell(""), _cell(""), _cell(""), _cell("м"), _cell("50")]),
+        ParsedRow([_cell(""), _cell("ОБЩАЯ ЧАСТЬ"), _cell(""), _cell(""), _cell(""), _cell("м"), _cell("50")]),
+    ]
+    mats, _ = parse_materials_table(m_rows, page_num=1, col_roles=m_roles, header_rows=0)
+    assert len(mats) == 1 and mats[0]["name"] == "КАБЕЛЬ СИЛОВОЙ ВВГНГ-LS" and mats[0]["qty"] == 100
+
+    # 2. parse_works_table rejects garbage unit via is_valid_unit
+    w_roles = {"num": 0, "name": 1, "unit": 2, "qty": 3}
+    w_rows = [
+        ParsedRow([_cell("1"), _cell("Монтаж опоры"), _cell("абракадабра"), _cell("5")]),
+        ParsedRow([_cell("2"), _cell("Прокладка кабеля"), _cell("км"), _cell("1,2")]),
+    ]
+    wrks, *_ = parse_works_table(w_rows, page_num=1, col_roles=w_roles, header_rows=0)
+    assert len(wrks) == 1 and wrks[0]["unit"] == "км" and wrks[0]["qty"] == 1.2
+
+    # 3. detect_orientation uses fast doc_ori_predict when conf >= 0.70 and falls back otherwise
+    dummy = np.full((120, 120, 3), 255, dtype=np.uint8)
+    called = {"det": 0}
+
+    def _det(_img):
+        called["det"] += 1
+        return []
+
+    assert detect_orientation(dummy, _det, lambda _c: ("", 0.0), doc_ori_predict=lambda _i: (270, 0.95)) == 270
+    assert called["det"] == 0
+    assert detect_orientation(dummy, _det, lambda _c: ("", 0.0), doc_ori_predict=lambda _i: (90, 0.40)) == 0
+    assert called["det"] == 1
+
+    # 4. PP-LCNet_x1_0_doc_ori classifies 0/90/180/270 rotations accurately
+    ori_model = Path("models") / "PP-LCNet_x1_0_doc_ori.onnx"
+    if ori_model.is_file():
+        eng = LocalOCREngine(num_threads=1)
+        from generate_synthetic_pdfs import generate_synthetic_project
+        from smetchik.pdf_loader import load_pdf_pages
+
+        demo = tmp_path / "ori_demo.pdf"
+        generate_synthetic_project(demo, noisy=False)
+        p2 = load_pdf_pages(demo)[1].image
+        for cw in (0, 90, 180, 270):
+            if cw == 0:
+                rot_img = p2
+            elif cw == 90:
+                rot_img = cv2.rotate(p2, cv2.ROTATE_90_CLOCKWISE)
+            elif cw == 180:
+                rot_img = cv2.rotate(p2, cv2.ROTATE_180)
+            else:
+                rot_img = cv2.rotate(p2, cv2.ROTATE_90_COUNTERCLOCKWISE)
+            pred = eng.classify_page_orientation(rot_img)
+            assert pred is not None
+            fix_cw, prob = pred
+            assert fix_cw == (360 - cw) % 360 and prob >= 0.70
+
+    # 5. OpenVINO backend without optional package fails loudly with exit code 1
+    if "openvino" not in sys.modules:
+        try:
+            import openvino  # noqa: F401
+            has_ov = True
+        except ImportError:
+            has_ov = False
+        if not has_ov:
+            blank = tmp_path / "blank_ov.pdf"
+            from generate_synthetic_pdfs import generate_blank_pdf
+            generate_blank_pdf(blank)
+            assert solve.main([str(blank), str(tmp_path / "ov.json"), "--backend", "openvino"]) == 1
+
+    # 6. Zero pymupdf imports anywhere in smetchik/
+    for py_f in Path("smetchik").glob("*.py"):
+        txt = py_f.read_text(encoding="utf-8")
+        assert "import pymupdf" not in txt and "import fitz" not in txt

@@ -1,0 +1,3 @@
+# Optional CPU accelerator backend (adds ~84 MiB wheel; enables --backend openvino).
+# Install: pip install -r requirements-openvino.txt
+openvino==2026.5.1

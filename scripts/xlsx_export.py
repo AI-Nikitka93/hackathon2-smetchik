@@ -73,9 +73,45 @@ def _cell_num(ref: str, num: int | float | None, style: int = 0) -> str:
     return f'<c r="{ref}"{s_attr}><v>{txt}</v></c>'
 
 
-def _cell_formula(ref: str, formula: str, style: int = 0) -> str:
+def _cell_formula(
+    ref: str,
+    formula: str,
+    style: int = 0,
+    cached_value: int | float | None = None,
+) -> str:
     s_attr = f' s="{style}"' if style else ""
+    if cached_value is not None and not isinstance(cached_value, bool) and math.isfinite(float(cached_value)):
+        v = float(cached_value)
+        if abs(v - round(v)) < 1e-9 and style not in (2, 4):
+            txt = str(int(round(v)))
+        else:
+            txt = f"{v:.6f}".rstrip("0").rstrip(".") or "0"
+        return f'<c r="{ref}"{s_attr}><f>{escape(formula)}</f><v>{txt}</v></c>'
     return f'<c r="{ref}"{s_attr}><f>{escape(formula)}</f></c>'
+
+
+MAX_EXPORT_ROWS = 50_000
+
+
+def validate_export_payload(payload: Any) -> dict[str, Any]:
+    """Strictly validate JSON payload structure and row limits for /api/export/*."""
+    if not isinstance(payload, dict):
+        raise ValueError("Export payload must be a JSON object")
+    for key in ("materials", "works", "audit_log"):
+        val = payload.get(key)
+        if val is not None:
+            if not isinstance(val, list):
+                raise ValueError(f"Field '{key}' must be a list")
+            if any(not isinstance(item, dict) for item in val):
+                raise ValueError(f"All items in '{key}' must be objects")
+    n_mat = len(payload.get("materials") or [])
+    n_wrk = len(payload.get("works") or [])
+    n_aud = len(payload.get("audit_log") or [])
+    if n_mat + n_wrk + n_aud > MAX_EXPORT_ROWS:
+        raise ValueError(f"Export exceeds {MAX_EXPORT_ROWS} total row limit ({n_mat + n_wrk + n_aud})")
+    if payload.get("summary") is not None and not isinstance(payload.get("summary"), dict):
+        raise ValueError("Field 'summary' must be an object")
+    return payload
 
 
 def _sheet_xml(
@@ -229,7 +265,8 @@ def _make_row(row_idx: int, cells: list[str], height: float | None = None) -> st
 
 
 def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
-    """Build a native 4-sheet .xlsx workbook with live Excel formulas using stdlib only."""
+    """Build a native 4-sheet .xlsx workbook with live Excel formulas and cached <v> values."""
+    payload = validate_export_payload(payload)
     doc_name = str(payload.get("doc_name") or "document.pdf")
     currency = str(payload.get("currency") or "BYN").upper()
     if currency not in ("BYN", "RUB", "USD", "EUR"):
@@ -254,8 +291,11 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
         "Строк",
     ]
     s1_rows = [_make_row(1, [_cell_str(f"{_col_letter(i)}1", h, 1) for i, h in enumerate(s1_headers, 1)], 28)]
+    s1_total_val = 0.0
     for idx, item in enumerate(agg, 1):
         r = idx + 1
+        row_sum = (float(item["qty"]) * float(item["price"])) if item["price"] is not None else 0.0
+        s1_total_val += row_sum
         s1_rows.append(
             _make_row(
                 r,
@@ -266,7 +306,7 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                     _cell_str(f"D{r}", item["unit"], 0),
                     _cell_num(f"E{r}", item["qty"], 3),
                     _cell_num(f"F{r}", item["price"], 2),
-                    _cell_formula(f"G{r}", f"IF(ISNUMBER(F{r}),E{r}*F{r},0)", 2),
+                    _cell_formula(f"G{r}", f"IF(ISNUMBER(F{r}),E{r}*F{r},0)", 2, cached_value=round(row_sum, 2)),
                     _cell_str(f"H{r}", item["pages"], 0),
                     _cell_num(f"I{r}", item["count"], 3),
                 ],
@@ -285,7 +325,7 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                 _cell_str(f"D{s1_total_r}", "", 5),
                 _cell_str(f"E{s1_total_r}", "", 5),
                 _cell_str(f"F{s1_total_r}", "", 5),
-                _cell_formula(f"G{s1_total_r}", s1_sum_formula, 4),
+                _cell_formula(f"G{s1_total_r}", s1_sum_formula, 4, cached_value=round(s1_total_val, 2)),
                 _cell_str(f"H{s1_total_r}", "", 5),
                 _cell_str(f"I{s1_total_r}", "", 5),
             ],
@@ -312,8 +352,13 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
         "Правка",
     ]
     s2_rows = [_make_row(1, [_cell_str(f"{_col_letter(i)}1", h, 1) for i, h in enumerate(s2_headers, 1)], 28)]
+    s2_total_val = 0.0
     for idx, row in enumerate(materials, 1):
         r = idx + 1
+        q_val = _safe_num(row.get("qty"))
+        p_val = _safe_num(row.get("price"))
+        row_sum = (q_val * p_val) if (q_val is not None and p_val is not None) else 0.0
+        s2_total_val += row_sum
         s2_rows.append(
             _make_row(
                 r,
@@ -323,9 +368,9 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                     _cell_str(f"C{r}", row.get("name", ""), 0),
                     _cell_str(f"D{r}", row.get("mark", ""), 0),
                     _cell_str(f"E{r}", row.get("unit", ""), 0),
-                    _cell_num(f"F{r}", _safe_num(row.get("qty")), 3),
-                    _cell_num(f"G{r}", _safe_num(row.get("price")), 2),
-                    _cell_formula(f"H{r}", f"IF(ISNUMBER(G{r}),F{r}*G{r},0)", 2),
+                    _cell_num(f"F{r}", q_val, 3),
+                    _cell_num(f"G{r}", p_val, 2),
+                    _cell_formula(f"H{r}", f"IF(ISNUMBER(G{r}),F{r}*G{r},0)", 2, cached_value=round(row_sum, 2)),
                     _cell_str(f"I{r}", _status_label(row), 0),
                     _cell_str(f"J{r}", _edit_flag(row), 0),
                 ],
@@ -345,7 +390,7 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                 _cell_str(f"E{s2_total_r}", "", 5),
                 _cell_str(f"F{s2_total_r}", "", 5),
                 _cell_str(f"G{s2_total_r}", "", 5),
-                _cell_formula(f"H{s2_total_r}", s2_sum_formula, 4),
+                _cell_formula(f"H{s2_total_r}", s2_sum_formula, 4, cached_value=round(s2_total_val, 2)),
                 _cell_str(f"I{s2_total_r}", "", 5),
                 _cell_str(f"J{s2_total_r}", "", 5),
             ],
@@ -370,8 +415,13 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
         "Правка",
     ]
     s3_rows = [_make_row(1, [_cell_str(f"{_col_letter(i)}1", h, 1) for i, h in enumerate(s3_headers, 1)], 28)]
+    s3_total_val = 0.0
     for idx, row in enumerate(works, 1):
         r = idx + 1
+        q_val = _safe_num(row.get("qty"))
+        p_val = _safe_num(row.get("price"))
+        row_sum = (q_val * p_val) if (q_val is not None and p_val is not None) else 0.0
+        s3_total_val += row_sum
         s3_rows.append(
             _make_row(
                 r,
@@ -379,9 +429,9 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                     _cell_num(f"A{r}", _safe_num(row.get("page")), 3),
                     _cell_str(f"B{r}", row.get("name", ""), 0),
                     _cell_str(f"C{r}", row.get("unit", ""), 0),
-                    _cell_num(f"D{r}", _safe_num(row.get("qty")), 3),
-                    _cell_num(f"E{r}", _safe_num(row.get("price")), 2),
-                    _cell_formula(f"F{r}", f"IF(ISNUMBER(E{r}),D{r}*E{r},0)", 2),
+                    _cell_num(f"D{r}", q_val, 3),
+                    _cell_num(f"E{r}", p_val, 2),
+                    _cell_formula(f"F{r}", f"IF(ISNUMBER(E{r}),D{r}*E{r},0)", 2, cached_value=round(row_sum, 2)),
                     _cell_str(f"G{r}", _status_label(row), 0),
                     _cell_str(f"H{r}", _edit_flag(row), 0),
                 ],
@@ -399,7 +449,7 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                 _cell_str(f"C{s3_total_r}", "", 5),
                 _cell_str(f"D{s3_total_r}", "", 5),
                 _cell_str(f"E{s3_total_r}", "", 5),
-                _cell_formula(f"F{s3_total_r}", s3_sum_formula, 4),
+                _cell_formula(f"F{s3_total_r}", s3_sum_formula, 4, cached_value=round(s3_total_val, 2)),
                 _cell_str(f"G{s3_total_r}", "", 5),
                 _cell_str(f"H{s3_total_r}", "", 5),
             ],
@@ -422,9 +472,9 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
         _make_row(5, [_cell_str("A5", "Время OCR (сек)", 0), _cell_num("B5", _safe_num(elapsed_val), 3)]),
         _make_row(6, [_cell_str("A6", "Позиций материалов", 0), _cell_num("B6", len(materials), 3)]),
         _make_row(7, [_cell_str("A7", "Позиций работ", 0), _cell_num("B7", len(works), 3)]),
-        _make_row(8, [_cell_str("A8", f"Итого материалы ({currency})", 0), _cell_formula("B8", f"'СО_по_листам'!H{s2_total_r}", 2)]),
-        _make_row(9, [_cell_str("A9", f"Итого работы ({currency})", 0), _cell_formula("B9", f"'ВОР'!F{s3_total_r}", 2)]),
-        _make_row(10, [_cell_str("A10", f"ВСЕГО ПО ОБЪЕКТУ ({currency})", 5), _cell_formula("B10", "SUM(B8:B9)", 4)], 22),
+        _make_row(8, [_cell_str("A8", f"Итого материалы ({currency})", 0), _cell_formula("B8", f"'СО_по_листам'!H{s2_total_r}", 2, cached_value=round(s2_total_val, 2))]),
+        _make_row(9, [_cell_str("A9", f"Итого работы ({currency})", 0), _cell_formula("B9", f"'ВОР'!F{s3_total_r}", 2, cached_value=round(s3_total_val, 2))]),
+        _make_row(10, [_cell_str("A10", f"ВСЕГО ПО ОБЪЕКТУ ({currency})", 5), _cell_formula("B10", "SUM(B8:B9)", 4, cached_value=round(s2_total_val + s3_total_val, 2))], 22),
         _make_row(12, [_cell_str("A12", "Журнал ручных правок (было → стало)", 6)], 22),
         _make_row(
             13,
@@ -529,6 +579,7 @@ def _fmt_csv_num(value: Any, decimals: int = 3) -> str:
 
 def build_csv_bytes(payload: dict[str, Any], preset: str = "1c_materials") -> bytes:
     """Build UTF-8 BOM semicolon-delimited CSV for 1C / Grand-Smeta / Russian Excel."""
+    payload = validate_export_payload(payload)
     currency = str(payload.get("currency") or "BYN").upper()
     if currency not in ("BYN", "RUB", "USD", "EUR"):
         currency = "BYN"

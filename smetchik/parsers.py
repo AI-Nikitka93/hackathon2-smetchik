@@ -103,7 +103,6 @@ _UNIT_EXACT_MAP = {
     "кмкаб": "км.каб",
     "км.каб": "км.каб",
     "км.каб.": "км.каб",
-    "км.кабь": "км.каб",
     "кмтр": "км.тр",
     "км.тр": "км.тр",
     "км.тр.": "км.тр",
@@ -113,7 +112,6 @@ _UNIT_EXACT_MAP = {
     "уч": "уч",
     "стр.дл": "стр.дл",
     "стр.дл.": "стр.дл",
-    "cmp.дл": "стр.дл",
 }
 
 # Canonical Russian unit prefixes are kept inside _UNIT_EXACT_PREFIXES / is_valid_unit()
@@ -157,7 +155,7 @@ def normalize_unit(raw: str) -> str:
         return _UNIT_EXACT_MAP[cyr]
 
     # Handle OCR variants like "км.каб" / "км.тр" with trailing/middle noise
-    if re.fullmatch(r"[кk][мm]\.?[кk]+[аa][бвδ6b]", low):
+    if re.fullmatch(r"[кk][мm]\.?[кk]+[аa][бвδ6b][ьи]?", low):
         return "км.каб"
     if re.fullmatch(r"[кk][мm]\.?[тшмmn][рp]", low):
         return "км.тр"
@@ -565,17 +563,27 @@ def _is_centered_mark_section_heading(mark: str) -> bool:
 def _is_section_heading_materials(
     name: str,
     pos: str,
-    alignment: dict[str, float],
+    alignment: dict[str, float] | None = None,
     has_unit_and_qty: bool = False,
+    has_mark: bool = False,
 ) -> bool:
     """Detect GOST Specification section headings like 'ОБЩАЯ ЧАСТЬ', '1. ОБОРУДОВАНИЕ'."""
+    _ = alignment
     if not name:
         return False
     # Dotted item numbers like '1.1', '5.2' are always items, never section headings
     if re.fullmatch(r"\d+\.\d+(?:\.\d+)*", pos.strip()):
         return False
-    # Non-dotted integer/alnum pos ('1', '1а', 'А1') overrides ALL-CAPS heading ONLY when unit+qty are present
+    # Integer/alnum pos ('1', '1а', 'А1') overrides ALL-CAPS heading when unit+qty are present
     if has_unit_and_qty and _is_pos_like(pos):
+        return False
+    # Unnumbered ALL-CAPS item carrying unit+qty AND a mark (with no section-number prefix like '2. ')
+    if (
+        has_unit_and_qty
+        and has_mark
+        and not pos.strip()
+        and not re.match(r"^\d+\.?\s+", name.strip())
+    ):
         return False
     # Leading X.Y inside name means item row
     if re.match(r"^\d+\.\d+\s+", name.strip()):
@@ -790,7 +798,13 @@ def parse_materials_table(
 
         # Exclude GOST section headings (empty pos always skipped even with stray unit/qty;
         # integer/alnum pos skipped unless row actually carries a valid unit + positive qty).
-        if _is_section_heading_materials(raw_name, raw_pos, c_name.alignment, has_unit_and_qty=bool(pairs)):
+        if _is_section_heading_materials(
+            raw_name,
+            raw_pos,
+            c_name.alignment,
+            has_unit_and_qty=bool(pairs),
+            has_mark=bool(raw_mark.strip()),
+        ):
             last_item = None
             last_items = []
             continue
@@ -1004,7 +1018,7 @@ def parse_works_table(
 
         num_is_valid = bool(re.fullmatch(r"\d+(?:\.\d+)*[а-яёa-z]?", raw_num, flags=re.IGNORECASE))
         is_dash, dash_body = _is_dash_prefixed(raw_name)
-        pairs = expand_dual_values(raw_unit, raw_qty)
+        pairs = [(u, q) for u, q in expand_dual_values(raw_unit, raw_qty) if is_valid_unit(u)]
         is_centered = _is_centered(c_name.alignment)
 
         # Enter "Потребное количество" materials block

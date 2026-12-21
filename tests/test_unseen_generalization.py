@@ -18,18 +18,24 @@ distinct from the primary development document:
 from __future__ import annotations
 
 import socket
+import sys
 from pathlib import Path
 from typing import Any
 
 import cv2
-import pymupdf as fitz
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
+from pypdf import PdfWriter
 
 from generate_synthetic_pdfs import _apply_scan_noise, _draw_title_block, _load_font
 from smetchik.pipeline import run_pipeline
 from smetchik.scorer import evaluate_answer
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent.parent / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from pdf_build import add_rgb_image_page  # noqa: E402
 
 
 def _draw_grid_table(
@@ -82,22 +88,14 @@ def _draw_grid_table(
                 cur_y += line_h
 
 
-def _img_to_pdf_page(doc: fitz.Document, img_bgr: np.ndarray, dpi: int = 200, jpeg_quality: int | None = None) -> None:
-    h, w = img_bgr.shape[:2]
-    pt_w = w * 72.0 / dpi
-    pt_h = h * 72.0 / dpi
-    page = doc.new_page(width=pt_w, height=pt_h)
-    if jpeg_quality is not None:
-        ok, buf = cv2.imencode(".jpg", img_bgr, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality])
-    else:
-        ok, buf = cv2.imencode(".png", img_bgr)
-    assert ok
-    page.insert_image(fitz.Rect(0, 0, pt_w, pt_h), stream=buf.tobytes())
+def _img_to_pdf_page(doc: PdfWriter, img_bgr: np.ndarray, dpi: int = 200, jpeg_quality: int | None = None) -> None:
+    rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+    add_rgb_image_page(doc, Image.fromarray(rgb), dpi=float(dpi), jpeg_quality=jpeg_quality)
 
 
 def generate_unseen_power_pdf(out_pdf: Path) -> dict[str, Any]:
     """Unseen Doc A: Электроснабжение (ЭС)."""
-    doc = fitz.open()
+    doc = PdfWriter()
 
     # P1: Negative sheet (Кабельный журнал)
     im1 = Image.new("RGB", (1654, 2339), (255, 255, 255))
@@ -188,8 +186,8 @@ def generate_unseen_power_pdf(out_pdf: Path) -> dict[str, Any]:
     _img_to_pdf_page(doc, arr4)
 
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(out_pdf))
-    doc.close()
+    with out_pdf.open("wb") as fh:
+        doc.write(fh)
 
     return {
         "materials": [
@@ -211,7 +209,7 @@ def generate_unseen_power_pdf(out_pdf: Path) -> dict[str, Any]:
 
 def generate_unseen_water_pdf(out_pdf: Path) -> dict[str, Any]:
     """Unseen Doc B: Водоснабжение и канализация (НВК)."""
-    doc = fitz.open()
+    doc = PdfWriter()
 
     # P1: Negative sheet (Экспликация колодцев)
     im1 = Image.new("RGB", (1654, 2339), (255, 255, 255))
@@ -281,8 +279,8 @@ def generate_unseen_water_pdf(out_pdf: Path) -> dict[str, Any]:
     _img_to_pdf_page(doc, cv2.cvtColor(np.array(im3), cv2.COLOR_RGB2BGR), jpeg_quality=80)
 
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(out_pdf))
-    doc.close()
+    with out_pdf.open("wb") as fh:
+        doc.write(fh)
 
     return {
         "materials": [

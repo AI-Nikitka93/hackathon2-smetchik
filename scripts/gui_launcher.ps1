@@ -1,7 +1,8 @@
 ﻿param(
     [string]$InputPdf = "",
     [string]$OutputJson = "",
-    [switch]$NoExplorer
+    [switch]$NoExplorer,
+    [switch]$Studio
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +13,7 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $ProjectRoot
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  Сметчик v1.0.0 — разбор рабочей документации (PDF -> JSON)" -ForegroundColor Cyan
+Write-Host "  Сметчик v1.1.0 — разбор рабочей документации (PDF -> JSON)" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -45,7 +46,7 @@ if (-not (Test-Path -LiteralPath $VenvPy)) {
 
 $DepsOk = $false
 try {
-    & $VenvPy -c "import pymupdf, cv2, numpy, scipy, rapidocr, onnxruntime, PIL" *> $null
+    & $VenvPy -c "import pypdfium2, pypdf, cv2, numpy, rapidocr, onnxruntime, PIL" *> $null
     $DepsOk = ($LASTEXITCODE -eq 0)
 } catch {
     $DepsOk = $false
@@ -63,24 +64,42 @@ if (-not $DepsOk) {
     }
 }
 
-# 2. Автопроверка локальных моделей (6 рабочих файлов)
-$RequiredModels = @(
-    "ch_PP-OCRv5_det_mobile.onnx",
-    "eslav_PP-OCRv5_rec_mobile.onnx",
-    "ppocrv5_eslav_dict.txt",
-    "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
-    "cyr_PP-OCRv6_small_rec.onnx",
-    "ppocrv6_cyr_dict.txt"
-)
+# 2. Автопроверка локальных моделей (7 рабочих файлов + SHA-256)
+$ExpectedModels = [ordered]@{
+    "ch_PP-OCRv5_det_mobile.onnx"          = "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae"
+    "eslav_PP-OCRv5_rec_mobile.onnx"       = "08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab"
+    "ppocrv5_eslav_dict.txt"               = "3e95f1581557162870cacdba5af91a4c6be2890710d395b0c3c7578e7ee5e6eb"
+    "ch_ppocr_mobile_v2.0_cls_mobile.onnx" = "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+    "cyr_PP-OCRv6_small_rec.onnx"          = "2a65cb1e61be839195045783d6d85413374232cbaa7c9713a0c163c0ebf76e53"
+    "ppocrv6_cyr_dict.txt"                 = "db40aa52ceb112055be80c694afdf655d5d2c4f7873704524cc16a447ca913ba"
+    "PP-LCNet_x1_0_doc_ori.onnx"           = "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92"
+}
 $ModelsDir = Join-Path $ProjectRoot "models"
-$MissingModels = @($RequiredModels | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ModelsDir $_)) })
-if ($MissingModels.Count -gt 0) {
-    Write-Host "[2/3] Не хватает локальных моделей ($($MissingModels.Count)) — скачиваю один раз (нужен интернет)..." -ForegroundColor Yellow
+$BadModels = @()
+foreach ($entry in $ExpectedModels.GetEnumerator()) {
+    $mp = Join-Path $ModelsDir $entry.Key
+    if (-not (Test-Path -LiteralPath $mp)) {
+        $BadModels += $entry.Key
+    } else {
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $mp).Hash.ToLowerInvariant()
+        if ($hash -ne $entry.Value) {
+            $BadModels += $entry.Key
+        }
+    }
+}
+if ($BadModels.Count -gt 0) {
+    Write-Host "[2/3] Не хватает или повреждены локальные модели ($($BadModels.Count)) — скачиваю и проверяю SHA-256..." -ForegroundColor Yellow
     & $VenvPy (Join-Path $ProjectRoot "scripts\download_models.py")
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ОШИБКА: не удалось скачать модели. Проверьте интернет и повторите запуск." -ForegroundColor Red
         exit $LASTEXITCODE
     }
+}
+
+if ($Studio) {
+    Write-Host "[3/3] Запуск Smetchik Studio..." -ForegroundColor Cyan
+    & $VenvPy -X utf8 (Join-Path $ProjectRoot "scripts\studio_app.py")
+    exit $LASTEXITCODE
 }
 
 # 3. Выбор PDF-файла через обычное окно Windows

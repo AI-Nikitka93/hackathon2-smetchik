@@ -120,8 +120,16 @@ def detect_orientation(
     detect_boxes: Callable[[np.ndarray], list[np.ndarray]],
     recognize_crop: Callable[[np.ndarray], tuple[str, float]],
     cls_predict: Callable[[np.ndarray], tuple[str, float]] | None = None,
+    doc_ori_predict: Callable[[np.ndarray], tuple[int, float] | None] | None = None,
+    doc_ori_min_conf: float = 0.70,
 ) -> int:
     """Return clockwise rotation (0, 90, 180, 270) needed to make the page upright."""
+    if doc_ori_predict is not None:
+        fast = doc_ori_predict(bgr)
+        if fast is not None:
+            rot_cw, conf = fast
+            if conf >= doc_ori_min_conf and rot_cw in (0, 90, 180, 270):
+                return int(rot_cw)
     h, w = bgr.shape[:2]
     scale = min(1.0, 1600.0 / float(max(h, w)))
     small = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr
@@ -263,8 +271,15 @@ def preprocess_page(
     detect_boxes: Callable[[np.ndarray], list[np.ndarray]],
     recognize_crop: Callable[[np.ndarray], tuple[str, float]],
     cls_predict: Callable[[np.ndarray], tuple[str, float]] | None = None,
+    doc_ori_predict: Callable[[np.ndarray], tuple[int, float] | None] | None = None,
 ) -> PreprocessResult:
-    rot_cw = detect_orientation(bgr, detect_boxes, recognize_crop, cls_predict)
+    rot_cw = detect_orientation(
+        bgr,
+        detect_boxes,
+        recognize_crop,
+        cls_predict,
+        doc_ori_predict=doc_ori_predict,
+    )
     oriented = rotate_image(bgr, rot_cw)
     skew = estimate_skew_angle(oriented)
     deskewed = deskew_image(oriented, skew)

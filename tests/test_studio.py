@@ -251,12 +251,25 @@ def test_studio_server_security_demo_and_exports(tmp_path):
         # 9. Single PNG upload + 2-image batch upload + corrupt image rejected (400)
         import io
         import struct
-        import pymupdf
+        import pypdfium2 as pdfium
         from PIL import Image
 
-        with pymupdf.open(str(sample_pdf)) as sdoc:
-            p_png = sdoc[0].get_pixmap(dpi=150).tobytes("png")
-            p_jpg = sdoc[1].get_pixmap(dpi=150).tobytes("jpeg")
+        sdoc = pdfium.PdfDocument(str(sample_pdf))
+        try:
+            b0 = sdoc[0].render(scale=150 / 72.0)
+            b1 = sdoc[1].render(scale=150 / 72.0)
+            try:
+                p_buf = io.BytesIO()
+                Image.fromarray(b0.to_numpy()[:, :, :3][:, :, ::-1]).save(p_buf, format="PNG")
+                p_png = p_buf.getvalue()
+                j_buf = io.BytesIO()
+                Image.fromarray(b1.to_numpy()[:, :, :3][:, :, ::-1]).save(j_buf, format="JPEG")
+                p_jpg = j_buf.getvalue()
+            finally:
+                b0.close()
+                b1.close()
+        finally:
+            sdoc.close()
 
         assert req(
             "POST",
@@ -518,3 +531,135 @@ def test_scan_unresolved_rows_skips_valid_dual_values_and_keeps_unreadable_dual(
     ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
     assert "Материалы в этом документе не обнаружены." in ui_html
     assert 'e.key === "Enter"' in ui_html
+
+
+def test_v110_xlsx_cached_formula_values_and_schema_validation():
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+    import pytest
+
+    payload = {
+        "doc_name": "test.pdf",
+        "currency": "BYN",
+        "materials": [
+            {"page": 1, "pos": "1", "name": "Кабель", "mark": "ВВГ", "unit": "м", "qty": 10, "price": 5.5},
+        ],
+        "works": [
+            {"page": 2, "name": "Прокладка", "unit": "м", "qty": 4, "price": 12.25},
+        ],
+        "audit_log": [],
+    }
+    raw = xlsx_export.build_xlsx_bytes(payload)
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        found_formulas = 0
+        for sname in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet3.xml", "xl/worksheets/sheet4.xml"):
+            root = ET.fromstring(zf.read(sname))
+            for c in root.findall(".//m:c", ns):
+                f_el = c.find("m:f", ns)
+                if f_el is not None:
+                    found_formulas += 1
+                    v_el = c.find("m:v", ns)
+                    assert v_el is not None and v_el.text, f"Missing cached <v> for {c.attrib.get('r')} in {sname}"
+        assert found_formulas == 9  # 2*3 (s1,s2,s3) + 3 (s4)
+        s4 = ET.fromstring(zf.read("xl/worksheets/sheet4.xml"))
+        vals = {c.attrib["r"]: c.find("m:v", ns).text for c in s4.findall(".//m:c", ns) if c.find("m:v", ns) is not None}
+        assert float(vals["B8"]) == 55.0
+        assert float(vals["B9"]) == 49.0
+        assert float(vals["B10"]) == 104.0
+
+    for bad in ([], "str", {"materials": "bad"}, {"works": ["not-dict"]}, {"materials": [{} for _ in range(50_001)]}):
+        with pytest.raises(ValueError):
+            xlsx_export.validate_export_payload(bad)
+
+
+def test_v110_studio_csp_nonce_strict_host_cancel_and_pdf_build(tmp_path: Path):
+    import http.client
+    import re
+    import secrets
+    import sys
+    import threading
+    from http.server import ThreadingHTTPServer
+    from PIL import Image
+    from pypdf import PdfReader
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import studio_app
+    import pdf_build
+    from smetchik.pdf_loader import iter_pdf_pages
+
+    # 1. Verify lossless JPEG + RGBA flattening in pure-pypdf pdf_build
+    import io
+    jb = io.BytesIO()
+    Image.new("RGB", (64, 48), (10, 20, 200)).save(jb, format="JPEG", quality=92)
+    pb = io.BytesIO()
+    Image.new("RGBA", (64, 48), (0, 0, 0, 0)).save(pb, format="PNG")
+    packed = tmp_path / "packed.pdf"
+    assert pdf_build.pack_images_to_pdf([("a.jpg", jb.getvalue()), ("b.png", pb.getvalue())], packed) == 2
+    reader = PdfReader(str(packed))
+    im0 = reader.pages[0]["/Resources"]["/XObject"]["/Im0"].get_object()
+    assert str(im0.get("/Filter")) == "/DCTDecode"
+    loaded = list(iter_pdf_pages(packed))
+    assert len(loaded) == 2 and int(loaded[1].image.mean()) == 255
+
+    # 2. Verify run_studio.bat ASCII + CRLF + zero BOM + gated pause
+    bat_bytes = (ROOT / "run_studio.bat").read_bytes()
+    assert not bat_bytes.startswith(b"\xef\xbb\xbf")
+    assert all(b < 128 for b in bat_bytes)
+    assert b"\n" not in bat_bytes.replace(b"\r\n", b"")
+    assert b'if "%NO_PAUSE%"=="" pause' in bat_bytes
+
+    # 3. Verify CSP nonce, strict Host (port required), invalid export schema (400), cancel endpoint
+    token = secrets.token_urlsafe(16)
+    ctx = studio_app.StudioContext(temp_root=tmp_path / "st", token=token, idle_timeout=0)
+    ctx.temp_root.mkdir(parents=True, exist_ok=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), studio_app._make_handler(ctx))
+    ctx.port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", ctx.port, timeout=10)
+        conn.request("GET", f"/?token={token}")
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8")
+        csp = resp.getheader("Content-Security-Policy") or ""
+        assert resp.status == 200
+        m = re.search(r"script-src 'nonce-([^']+)'", csp)
+        assert m, f"Missing nonce in CSP: {csp}"
+        nonce = m.group(1)
+        nonces = re.findall(r'<script nonce="([^"]+)">', body)
+        assert len(nonces) == 2 and all(n == nonce for n in nonces)
+        assert "<script>" not in body
+
+        # Portless Host must be rejected (403)
+        conn.request("POST", "/api/ping", headers={"Host": "127.0.0.1", "X-Studio-Token": token})
+        assert conn.getresponse().status == 403
+        conn.close()
+
+        conn = http.client.HTTPConnection("127.0.0.1", ctx.port, timeout=10)
+        conn.request("POST", "/api/export/xlsx", body=b"[]", headers={"X-Studio-Token": token, "Content-Type": "application/json"})
+        r_bad = conn.getresponse()
+        r_bad.read()
+        assert r_bad.status == 400
+
+        conn.request("POST", "/api/jobs/0123456789abcdef/cancel", headers={"X-Studio-Token": token})
+        r_c404 = conn.getresponse()
+        r_c404.read()
+        assert r_c404.status == 404
+
+        conn.request("POST", "/api/jobs/bad!/cancel", headers={"X-Studio-Token": token})
+        r_c400 = conn.getresponse()
+        r_c400.read()
+        assert r_c400.status == 400
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        ctx.shutdown_all()
+
+    ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
+    for tok in ("beforeunload", "btnAddRow", "btnCancelJob", "windows-1251", "parseCsvLine", "deleteRow", "prefers-reduced-motion", 'cell("pos"'):
+        assert tok in ui_html, f"Missing v1.1.0 UI contract token: {tok}"

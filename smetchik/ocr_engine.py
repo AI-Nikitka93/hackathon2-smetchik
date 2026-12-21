@@ -31,7 +31,12 @@ MODEL_SHA256 = {
     "ch_ppocr_mobile_v2.0_cls_mobile.onnx": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
     "cyr_PP-OCRv6_small_rec.onnx": "2a65cb1e61be839195045783d6d85413374232cbaa7c9713a0c163c0ebf76e53",
     "ppocrv6_cyr_dict.txt": "db40aa52ceb112055be80c694afdf655d5d2c4f7873704524cc16a447ca913ba",
+    "PP-LCNet_x1_0_doc_ori.onnx": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
 }
+
+_DOC_ORI_LABELS = (0, 90, 180, 270)
+_DOC_ORI_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_DOC_ORI_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
 def _sha256_file(path: Path) -> str:
@@ -319,8 +324,12 @@ class LocalOCREngine:
         models_dir: str | Path = DEFAULT_MODELS_DIR,
         num_threads: int = 1,
         use_tesseract: bool = False,
+        backend: str = "onnxruntime",
     ) -> None:
         _disable_rapidocr_info_logs()
+        if backend not in ("onnxruntime", "openvino"):
+            raise ValueError(f"Unsupported OCR backend: {backend!r} (expected 'onnxruntime' or 'openvino')")
+        self.backend = backend
         self.models_dir = Path(models_dir)
         det_path = self.models_dir / "ch_PP-OCRv5_det_mobile.onnx"
         cls_path = self.models_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"
@@ -338,10 +347,27 @@ class LocalOCREngine:
 
         os.environ.setdefault("OMP_NUM_THREADS", str(num_threads))
         cv2.setNumThreads(1)
-        common_ort = {
-            "EngineConfig.onnxruntime.intra_op_num_threads": num_threads,
-            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-        }
+        if backend == "openvino":
+            try:
+                import openvino  # noqa: F401
+            except ImportError as exc:
+                raise RuntimeError(
+                    "OpenVINO backend requested, but 'openvino' is not installed. "
+                    "Install optional accelerator via: pip install -r requirements-openvino.txt"
+                ) from exc
+            from rapidocr.utils.typings import EngineType
+
+            eng_params: dict[str, object] = {
+                "Det.engine_type": EngineType.OPENVINO,
+                "Cls.engine_type": EngineType.OPENVINO,
+                "Rec.engine_type": EngineType.OPENVINO,
+                "EngineConfig.openvino.inference_num_threads": num_threads,
+            }
+        else:
+            eng_params = {
+                "EngineConfig.onnxruntime.intra_op_num_threads": num_threads,
+                "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+            }
         # Single RapidOCR instance for det / cls / rec / full pipelines
         self._engine = RapidOCR(
             params={
@@ -359,11 +385,27 @@ class LocalOCREngine:
                 "Cls.model_path": str(cls_path),
                 "Rec.model_path": str(rec_path),
                 "Rec.rec_keys_path": str(dict_path),
-                **common_ort,
+                **eng_params,
             }
         )
         _disable_rapidocr_info_logs()
         self._tess_ok = self._check_tesseract() if use_tesseract else False
+        # Fast page-level orientation classifier (PP-LCNet_x1_0_doc_ori.onnx, ~7ms/page vs ~1.2s heuristic)
+        self._doc_ori_sess = None
+        self._doc_ori_input = ""
+        ori_path = self.models_dir / "PP-LCNet_x1_0_doc_ori.onnx"
+        if ori_path.exists():
+            _verify_model_sha256(ori_path)
+            import onnxruntime as ort
+
+            so = ort.SessionOptions()
+            so.intra_op_num_threads = max(1, int(num_threads))
+            so.inter_op_num_threads = 1
+            so.log_severity_level = 3
+            self._doc_ori_sess = ort.InferenceSession(
+                str(ori_path), sess_options=so, providers=["CPUExecutionProvider"]
+            )
+            self._doc_ori_input = self._doc_ori_sess.get_inputs()[0].name
         # Optional secondary Cyrillic recognizer (metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx)
         # used strictly for high-precision engineering mark refinement (~10ms/cell).
         # Build TextRecognizer directly to avoid loading duplicate det/cls ONNX sessions.
@@ -409,6 +451,31 @@ class LocalOCREngine:
         if res is None or res.boxes is None:
             return []
         return [np.asarray(b, dtype=np.float32) for b in res.boxes]
+
+    def classify_page_orientation(self, img: np.ndarray) -> tuple[int, float] | None:
+        """Predict clockwise correction angle (0/90/180/270) and probability via PP-LCNet_x1_0_doc_ori."""
+        if self._doc_ori_sess is None or img is None or img.size == 0:
+            return None
+        bgr = _ensure_bgr(img)
+        h, w = bgr.shape[:2]
+        if h <= 0 or w <= 0:
+            return None
+        scale = 256.0 / float(min(h, w))
+        nw = max(224, int(round(w * scale)))
+        nh = max(224, int(round(h * scale)))
+        resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        y0 = (nh - 224) // 2
+        x0 = (nw - 224) // 2
+        crop = resized[y0 : y0 + 224, x0 : x0 + 224]
+        rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB).astype(np.float32) * (1.0 / 255.0)
+        chw = np.transpose((rgb - _DOC_ORI_MEAN) / _DOC_ORI_STD, (2, 0, 1))[None, :, :, :]
+        probs = np.asarray(self._doc_ori_sess.run(None, {self._doc_ori_input: chw})[0][0], dtype=np.float32)
+        if probs.size != 4 or not bool(np.isfinite(probs).all()):
+            return None
+        idx = int(np.argmax(probs))
+        detected_cw = _DOC_ORI_LABELS[idx]
+        # Model reports current clockwise orientation -> rotate (360 - angle) % 360 CW to make upright
+        return ((360 - detected_cw) % 360, float(probs[idx]))
 
     def classify_orientation(self, crop: np.ndarray) -> tuple[str, float]:
         bgr = _ensure_bgr(crop)

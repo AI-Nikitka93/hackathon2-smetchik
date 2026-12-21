@@ -38,6 +38,8 @@ MAX_BATCH_UPLOAD_BYTES = 150 * 1024 * 1024
 MAX_BATCH_IMAGES = 200
 MAX_IMAGE_PIXELS = 120_000_000
 MAX_KEPT_JOBS = 12
+JOB_TIMEOUT_SEC = 600
+STALE_TEMP_MAX_AGE_SEC = 24 * 3600
 SUPPORTED_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"})
 
 _PAGE_LINE_RE = re.compile(
@@ -353,68 +355,14 @@ def _count_input_pages(path: Path) -> int:
 
 def _pack_images_to_pdf(items: list[tuple[str, bytes]], out_pdf: Path) -> int:
     """Pack one or more uploaded images (EXIF-oriented, alpha flattened) into a temporary PDF."""
-    import pymupdf
-    from PIL import Image, ImageOps
+    import pdf_build
 
-    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-    if not items:
-        raise ValueError("Список изображений пуст")
-    if len(items) > MAX_BATCH_IMAGES:
-        raise ValueError(f"Слишком много изображений (максимум {MAX_BATCH_IMAGES})")
-
-    doc = pymupdf.open()
-    try:
-        total_pages = 0
-        for name, raw_bytes in items:
-            if not raw_bytes:
-                raise ValueError(f"Пустой файл: {name}")
-            with Image.open(io.BytesIO(raw_bytes)) as img:
-                src_fmt = (img.format or "").upper()
-                n_frames = int(getattr(img, "n_frames", 1))
-                for f_idx in range(n_frames):
-                    if total_pages >= MAX_BATCH_IMAGES:
-                        raise ValueError(f"Суммарно больше {MAX_BATCH_IMAGES} страниц в пачке фото")
-                    if n_frames > 1:
-                        img.seek(f_idx)
-                    w0, h0 = img.size
-                    if w0 <= 0 or h0 <= 0:
-                        raise ValueError(f"Некорректный размер изображения: {name}")
-                    if w0 * h0 > MAX_IMAGE_PIXELS:
-                        raise ValueError(f"Изображение слишком велико ({w0}x{h0}): {name}")
-                    exif_orient = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
-                    frame = ImageOps.exif_transpose(img)
-                    w, h = frame.size
-                    if w * h > MAX_IMAGE_PIXELS:
-                        raise ValueError(f"Изображение слишком велико ({w}x{h}): {name}")
-                    has_alpha = frame.mode in ("RGBA", "LA", "PA") or (
-                        frame.mode == "P" and "transparency" in frame.info
-                    )
-                    if (
-                        src_fmt == "JPEG"
-                        and n_frames == 1
-                        and exif_orient in (None, 1)
-                        and frame.mode == "RGB"
-                        and not has_alpha
-                    ):
-                        stream = raw_bytes
-                    else:
-                        if has_alpha:
-                            rgba = frame.convert("RGBA")
-                            bg = Image.new("RGB", rgba.size, (255, 255, 255))
-                            bg.paste(rgba, mask=rgba.split()[3])
-                            rgb = bg
-                        else:
-                            rgb = frame.convert("RGB")
-                        buf = io.BytesIO()
-                        rgb.save(buf, format="PNG")
-                        stream = buf.getvalue()
-                    page = doc.new_page(width=float(w), height=float(h))
-                    page.insert_image(pymupdf.Rect(0, 0, float(w), float(h)), stream=stream)
-                    total_pages += 1
-        doc.save(str(out_pdf))
-        return total_pages
-    finally:
-        doc.close()
+    return pdf_build.pack_images_to_pdf(
+        items,
+        out_pdf,
+        max_images=MAX_BATCH_IMAGES,
+        max_pixels=MAX_IMAGE_PIXELS,
+    )
 
 
 def _parse_batch_images_payload(data: bytes) -> list[tuple[str, bytes]]:
@@ -434,7 +382,7 @@ def _parse_batch_images_payload(data: bytes) -> list[tuple[str, bytes]]:
         offset += 2
         if name_len < 1 or name_len > 512 or offset + name_len + 4 > len(data):
             raise ValueError("Некорректная длина имени файла в пакете")
-        raw_name = data[offset : offset + name_len].decode("utf-8", errors="replace")
+        raw_name = data[offset : offset + name_len].decode("utf-8", errors="strict")
         offset += name_len
         safe_name = Path(raw_name).name or "image.png"
         ext = Path(safe_name).suffix.lower()
@@ -473,6 +421,8 @@ class JobState:
     elapsed_s: float = 0.0
     error: str = ""
     independent_pages: bool = False
+    cancelled: bool = False
+    in_flight_reads: int = 0
     proc: subprocess.Popen[str] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -500,6 +450,36 @@ class StudioContext:
         with self.lock:
             return any(j.status == "running" for j in self.jobs.values())
 
+    def get_job(self, job_id: str) -> JobState | None:
+        with self.lock:
+            return self.jobs.get(job_id)
+
+    def acquire_job_for_read(self, job_id: str) -> JobState | None:
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                return None
+            job.in_flight_reads += 1
+            return job
+
+    def release_job_read(self, job: JobState) -> None:
+        with self.lock:
+            job.in_flight_reads = max(0, job.in_flight_reads - 1)
+
+    def cancel_job(self, job_id: str) -> bool:
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                return False
+            with job.lock:
+                if job.status != "running":
+                    return False
+                job.cancelled = True
+                proc = job.proc
+        if proc is not None:
+            _kill_proc_tree(proc)
+        return True
+
     def _prune_old_jobs_locked(self) -> list[Path]:
         if len(self.jobs) <= MAX_KEPT_JOBS:
             return []
@@ -507,7 +487,7 @@ class StudioContext:
         for jid, job in list(self.jobs.items()):
             if len(self.jobs) <= MAX_KEPT_JOBS:
                 break
-            if job.status in ("done", "error"):
+            if job.status in ("done", "error") and job.in_flight_reads == 0:
                 del self.jobs[jid]
                 to_remove.append(job.job_dir)
         return to_remove
@@ -599,11 +579,14 @@ class StudioContext:
         last_lines: list[str] = []
         proc: subprocess.Popen[str] | None = None
         with self._run_sem:
-            if self.stopping:
-                with job.lock:
+            with self.lock:
+                stopping_now = self.stopping
+            with job.lock:
+                cancelled_now = job.cancelled
+                if stopping_now or cancelled_now:
                     job.status = "error"
-                    job.error = "Остановлено"
-                return
+                    job.error = "Отменено пользователем" if cancelled_now else "Остановлено"
+                    return
             t0 = time.perf_counter()
             try:
                 proc = subprocess.Popen(
@@ -617,34 +600,67 @@ class StudioContext:
                     errors="replace",
                     bufsize=1,
                 )
+                abort_reason: str | None = None
                 with self.lock:
                     if self.stopping:
-                        _kill_proc_tree(proc)
-                        with job.lock:
-                            job.status = "error"
-                            job.error = "Остановлено"
-                        return
-                    with job.lock:
-                        job.proc = proc
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\r\n")
-                    if not line:
-                        continue
-                    last_lines.append(line)
-                    if len(last_lines) > 20:
-                        last_lines.pop(0)
-                    ev = _parse_page_event(line)
-                    if ev is not None:
-                        with job.lock:
-                            job.events.append(ev)
-                            job.overlays = _scan_overlays(job.debug_dir)
+                        abort_reason = "Остановлено"
                     else:
-                        md = _DONE_LINE_RE.match(line.strip())
-                        if md:
+                        with job.lock:
+                            if job.cancelled:
+                                abort_reason = "Отменено пользователем"
+                            else:
+                                job.proc = proc
+                if abort_reason is not None:
+                    _kill_proc_tree(proc)
+                    with job.lock:
+                        job.status = "error"
+                        job.error = abort_reason
+                    return
+                timed_out = False
+
+                def _kill_on_timeout() -> None:
+                    nonlocal timed_out
+                    timed_out = True
+                    _kill_proc_tree(proc)
+
+                watchdog = threading.Timer(JOB_TIMEOUT_SEC, _kill_on_timeout)
+                watchdog.daemon = True
+                watchdog.start()
+                try:
+                    assert proc.stdout is not None
+                    for raw_line in proc.stdout:
+                        line = raw_line.rstrip("\r\n")
+                        if not line:
+                            continue
+                        last_lines.append(line)
+                        if len(last_lines) > 20:
+                            last_lines.pop(0)
+                        ev = _parse_page_event(line)
+                        if ev is not None:
+                            ovs = _scan_overlays(job.debug_dir)
                             with job.lock:
-                                job.elapsed_s = float(md.group(1))
-                rc = proc.wait()
+                                job.events.append(ev)
+                                job.overlays = ovs
+                        else:
+                            md = _DONE_LINE_RE.match(line.strip())
+                            if md:
+                                with job.lock:
+                                    job.elapsed_s = float(md.group(1))
+                    rc = proc.wait()
+                finally:
+                    watchdog.cancel()
+                with job.lock:
+                    was_cancelled = job.cancelled
+                if was_cancelled:
+                    with job.lock:
+                        job.status = "error"
+                        job.error = "Отменено пользователем"
+                    return
+                if timed_out:
+                    with job.lock:
+                        job.status = "error"
+                        job.error = f"Превышен лимит времени ({JOB_TIMEOUT_SEC} сек)"
+                    return
                 if rc != 0:
                     err_msg = last_lines[-1] if last_lines else f"solve.py завершился с кодом {rc}"
                     with job.lock:
@@ -657,14 +673,16 @@ class StudioContext:
                 summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
                 try:
                     unresolved = _scan_unresolved_rows(job.debug_dir, parsed)
-                except Exception:
+                except Exception as exc:
+                    print(f"Warning: _scan_unresolved_rows failed: {exc}", file=sys.stderr)
                     unresolved = []
+                ovs_final = _scan_overlays(job.debug_dir)
                 with job.lock:
                     job.raw_answer_json = raw_json
                     job.result = parsed
                     job.unresolved = unresolved
                     job.summary = summary
-                    job.overlays = _scan_overlays(job.debug_dir)
+                    job.overlays = ovs_final
                     if job.elapsed_s <= 0:
                         job.elapsed_s = round(time.perf_counter() - t0, 2)
                     job.status = "done"
@@ -711,8 +729,6 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
             allowed = {
                 f"127.0.0.1:{ctx.port}",
                 f"localhost:{ctx.port}",
-                "127.0.0.1",
-                "localhost",
             }
             return host in allowed
 
@@ -763,8 +779,14 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json(403, {"error": "Invalid or missing session token"})
                     return
                 ctx.mark_ping()
-                tok_script = f'<script>window.__STUDIO_TOKEN__ = {json.dumps(ctx.token)};</script></head>'
-                html = ctx.ui_html.replace("</head>", tok_script, 1).encode("utf-8")
+                nonce = secrets.token_urlsafe(16)
+                tok_script = f'<script nonce="{nonce}">window.__STUDIO_TOKEN__ = {json.dumps(ctx.token)};</script></head>'
+                html = (
+                    ctx.ui_html
+                    .replace("<script>", f'<script nonce="{nonce}">', 1)
+                    .replace("</head>", tok_script, 1)
+                    .encode("utf-8")
+                )
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html)))
@@ -773,7 +795,9 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header(
                     "Content-Security-Policy",
-                    "default-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+                    f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; "
+                    "base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
                 )
                 self.end_headers()
                 self.wfile.write(html)
@@ -788,7 +812,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 if len(parts) != 5 or not _JOB_ID_RE.match(parts[3]):
                     self._send_json(400, {"error": "Invalid job id"})
                     return
-                job = ctx.jobs.get(parts[3])
+                job = ctx.get_job(parts[3])
                 if job is None:
                     self._send_json(404, {"error": "Job not found"})
                     return
@@ -822,16 +846,20 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 if not _JOB_ID_RE.match(job_id) or not _OVERLAY_RE.match(fname):
                     self._send_json(400, {"error": "Invalid artifact name"})
                     return
-                job = ctx.jobs.get(job_id)
+                job = ctx.acquire_job_for_read(job_id)
                 if job is None:
                     self._send_json(404, {"error": "Job not found"})
                     return
-                dbg_root = job.debug_dir.resolve()
-                target = (dbg_root / fname).resolve()
-                if not target.is_relative_to(dbg_root) or not target.is_file():
-                    self._send_json(404, {"error": "Artifact not found"})
-                    return
-                self._send_bytes(200, target.read_bytes(), "image/png")
+                try:
+                    dbg_root = job.debug_dir.resolve()
+                    target = (dbg_root / fname).resolve()
+                    if not target.is_relative_to(dbg_root) or not target.is_file():
+                        self._send_json(404, {"error": "Artifact not found"})
+                        return
+                    img_bytes = target.read_bytes()
+                finally:
+                    ctx.release_job_read(job)
+                self._send_bytes(200, img_bytes, "image/png")
                 return
 
             self._send_json(404, {"error": "Not found"})
@@ -888,6 +916,15 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
 
+            if path.startswith("/api/jobs/") and path.endswith("/cancel"):
+                parts = path.split("/")
+                if len(parts) != 5 or not _JOB_ID_RE.match(parts[3]):
+                    self._send_json(400, {"error": "Invalid job id"})
+                    return
+                ok = ctx.cancel_job(parts[3])
+                self._send_json(200 if ok else 404, {"ok": ok})
+                return
+
             if path == "/api/upload":
                 data = self._read_body(MAX_UPLOAD_BYTES)
                 if data is None:
@@ -940,7 +977,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 if data is None:
                     return
                 try:
-                    payload = json.loads(data.decode("utf-8"))
+                    payload = xlsx_export.validate_export_payload(json.loads(data.decode("utf-8")))
                     xlsx = xlsx_export.build_xlsx_bytes(payload)
                 except Exception as exc:
                     self._send_json(400, {"error": f"Export error: {exc}"})
@@ -958,7 +995,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 if data is None:
                     return
                 try:
-                    payload = json.loads(data.decode("utf-8"))
+                    payload = xlsx_export.validate_export_payload(json.loads(data.decode("utf-8")))
                     preset = str(payload.get("preset") or "1c_materials")
                     if preset not in ("1c_materials", "grand_works"):
                         preset = "1c_materials"
@@ -1016,6 +1053,21 @@ def _launch_app_window(url: str, profile_dir: Path) -> None:
         webbrowser.open(url)
 
 
+def _sweep_stale_temp_dirs() -> None:
+    try:
+        tmp_base = Path(tempfile.gettempdir())
+        cutoff = time.time() - STALE_TEMP_MAX_AGE_SEC
+        for entry in tmp_base.iterdir():
+            if entry.name.startswith("sm_st_") and not entry.is_symlink() and entry.is_dir():
+                try:
+                    if entry.stat().st_mtime < cutoff:
+                        shutil.rmtree(entry, ignore_errors=True)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Launch Smetchik Studio local offline desktop app.")
     parser.add_argument("--host", default="127.0.0.1", help="Loopback bind host (default: 127.0.0.1)")
@@ -1028,6 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: Smetchik Studio refuses to bind to non-loopback addresses.", file=sys.stderr)
         return 2
 
+    _sweep_stale_temp_dirs()
     temp_root = Path(tempfile.mkdtemp(prefix="sm_st_"))
     token = secrets.token_urlsafe(32)
     ctx = StudioContext(temp_root=temp_root, token=token, idle_timeout=args.idle_timeout)

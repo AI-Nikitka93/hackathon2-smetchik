@@ -18,6 +18,7 @@ from .ocr_engine import DEFAULT_MODELS_DIR, LocalOCREngine, OCRBox, _pad_white, 
 from .parsers import (
     ParsedRow,
     TableCell,
+    expand_dual_values,
     is_valid_unit,
     map_materials_columns,
     map_works_columns,
@@ -139,6 +140,18 @@ def _bucket_to_text_score(bucket: list[OCRBox]) -> tuple[str, float]:
     return (txt, score)
 
 
+def _page_has_chroma(bgr: np.ndarray) -> bool:
+    """Fast check whether a page has noticeable blue/red color ink (stamps or pen corrections)."""
+    if bgr.ndim < 3 or bgr.shape[2] < 3:
+        return False
+    step = max(1, max(bgr.shape[:2]) // 1400)
+    sub = bgr[::step, ::step, :3]
+    diff = np.maximum(
+        np.maximum(sub[:, :, 0], sub[:, :, 1]), sub[:, :, 2]
+    ) - np.minimum(np.minimum(sub[:, :, 0], sub[:, :, 1]), sub[:, :, 2])
+    return int(np.count_nonzero(diff >= 45)) >= 10
+
+
 def _extract_table_rows_fast(
     page_img: np.ndarray,
     table: TableRegion,
@@ -190,9 +203,15 @@ def run_pipeline(
     verbose: bool = False,
     use_tesseract: bool = False,
     independent_pages: bool = False,
+    backend: str = "onnxruntime",
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    ocr = LocalOCREngine(models_dir=models_dir, num_threads=num_threads, use_tesseract=use_tesseract)
+    ocr = LocalOCREngine(
+        models_dir=models_dir,
+        num_threads=num_threads,
+        use_tesseract=use_tesseract,
+        backend=backend,
+    )
 
     dbg = Path(debug_dir) if debug_dir else None
     sentinel = (dbg / ".smetchik_debug") if dbg is not None else None
@@ -288,8 +307,10 @@ def run_pipeline(
                 detect_boxes=ocr.detect_boxes,
                 recognize_crop=ocr.recognize_line,
                 cls_predict=ocr.classify_orientation,
+                doc_ori_predict=ocr.classify_page_orientation,
             )
             img = prep.image
+            page_has_color = _page_has_chroma(img)
             tables = detect_tables(img)
             if not tables:
                 h_ang = estimate_hough_skew_angle(img, max_abs_deg=12.0)
@@ -382,7 +403,7 @@ def run_pipeline(
                         )
                     continue
 
-                # Accepted table: run full-table OCR pass once
+                # Accepted table: run full-table OCR pass once (preserves DBNet scale/context parity)
                 raw_rows = _extract_table_rows_fast(img, table, ocr)
 
                 # Map column roles using accurate per-cell OCR header rows (fallback to probe crop)
@@ -408,7 +429,12 @@ def run_pipeline(
                     hdr_slice = []
                 mode_by_col: dict[int, str] = {}
                 if cls.kind == "materials":
-                    if cls.header_rows == 0 and prev_kind == "materials" and prev_col_roles:
+                    if (
+                        cls.header_rows == 0
+                        and prev_kind == "materials"
+                        and prev_col_roles
+                        and prev_n_cols == table.n_cols
+                    ):
                         col_roles = prev_col_roles
                     else:
                         col_roles = map_materials_columns(hdr_slice, table.n_cols)
@@ -420,7 +446,12 @@ def run_pipeline(
                         ("qty", 6, "numeric"),
                     )
                 else:
-                    if cls.header_rows == 0 and prev_kind == "works" and prev_col_roles:
+                    if (
+                        cls.header_rows == 0
+                        and prev_kind == "works"
+                        and prev_col_roles
+                        and prev_n_cols == table.n_cols
+                    ):
                         col_roles = prev_col_roles
                     else:
                         col_roles = map_works_columns(hdr_slice, table.n_cols)
@@ -450,50 +481,55 @@ def run_pipeline(
                                 crop = table.cell_crop(img, r_idx, c_idx, inset=0)
                                 cell.text, cell.score = ocr.refine_cell(crop, cell.text, cell.score, mode=mode)
                             if mode == "unit" and not is_valid_unit(normalize_unit(cell.text)):
-                                crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                                st = ocr.refine_stamped_cell(crop, mode="unit")
-                                if st is not None and is_valid_unit(normalize_unit(st[0])):
-                                    cell.text, cell.score = st
-                            elif mode == "numeric":
-                                if parse_qty(cell.text) is None:
+                                if page_has_color:
                                     crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                                    st = ocr.refine_stamped_cell(crop, mode="numeric")
-                                    if st is not None and parse_qty(st[0]) is not None:
+                                    st = ocr.refine_stamped_cell(crop, mode="unit")
+                                    if st is not None and is_valid_unit(normalize_unit(st[0])):
                                         cell.text, cell.score = st
-                                crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                                num_corr = ocr.extract_colored_numeric_correction(crop)
-                                if num_corr is not None and parse_qty(num_corr[0]) is not None:
-                                    cell.text, cell.score = num_corr
+                            elif mode == "numeric":
+                                row_unit_idx = col_roles.get("unit")
+                                row_unit_txt = row.cells[row_unit_idx].text if (row_unit_idx is not None and row_unit_idx < len(row.cells)) else ""
+                                has_dual = bool(expand_dual_values(row_unit_txt, cell.text))
+                                if parse_qty(cell.text) is None and not has_dual:
+                                    if page_has_color:
+                                        crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                                        st = ocr.refine_stamped_cell(crop, mode="numeric")
+                                        if st is not None and parse_qty(st[0]) is not None:
+                                            cell.text, cell.score = st
+                                if page_has_color:
+                                    crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                                    num_corr = ocr.extract_colored_numeric_correction(crop)
+                                    if num_corr is not None and parse_qty(num_corr[0]) is not None:
+                                        cell.text, cell.score = num_corr
                             if mode == "mark" and cls.kind == "materials":
-                                y1_raw, y2_raw = table.row_cuts[r_idx], table.row_cuts[r_idx + 1]
-                                x1_raw, x2_raw = table.col_cuts[c_idx], table.col_cuts[c_idx + 1]
-                                top_extra = min(10, y1_raw)
-                                mark_ext = img[
-                                    y1_raw - top_extra : max(y1_raw + 1, y2_raw - 2),
-                                    x1_raw + 2 : max(x1_raw + 3, x2_raw - 2),
-                                ]
-                                adj_end = c_idx + 1
-                                while adj_end < min(table.n_cols, c_idx + 3) and adj_end not in mode_by_col:
-                                    adj_end += 1
-                                adj_crop = None
-                                if adj_end > c_idx + 1:
-                                    adj_crop = img[
-                                        y1_raw + 2 : max(y1_raw + 3, y2_raw - 2),
-                                        table.col_cuts[c_idx + 1] + 2 : max(
-                                            table.col_cuts[c_idx + 1] + 3, table.col_cuts[adj_end] - 2
-                                        ),
+                                corr = None
+                                if page_has_color:
+                                    y1_raw, y2_raw = table.row_cuts[r_idx], table.row_cuts[r_idx + 1]
+                                    x1_raw, x2_raw = table.col_cuts[c_idx], table.col_cuts[c_idx + 1]
+                                    top_extra = min(10, y1_raw)
+                                    mark_ext = img[
+                                        y1_raw - top_extra : max(y1_raw + 1, y2_raw - 2),
+                                        x1_raw + 2 : max(x1_raw + 3, x2_raw - 2),
                                     ]
-                                corr = ocr.extract_colored_handwritten_correction(
-                                    mark_ext, adjacent_img=adj_crop, top_extra=top_extra
-                                )
+                                    adj_end = c_idx + 1
+                                    while adj_end < min(table.n_cols, c_idx + 3) and adj_end not in mode_by_col:
+                                        adj_end += 1
+                                    adj_crop = None
+                                    if adj_end > c_idx + 1:
+                                        adj_crop = img[
+                                            y1_raw + 2 : max(y1_raw + 3, y2_raw - 2),
+                                            table.col_cuts[c_idx + 1] + 2 : max(
+                                                table.col_cuts[c_idx + 1] + 3, table.col_cuts[adj_end] - 2
+                                            ),
+                                        ]
+                                    corr = ocr.extract_colored_handwritten_correction(
+                                        mark_ext, adjacent_img=adj_crop, top_extra=top_extra
+                                    )
                                 if corr is not None:
                                     cell.text, cell.score = corr
                                 elif cell.text:
                                     crop = table.cell_crop(img, r_idx, c_idx, inset=0)
                                     cell.text, cell.score = ocr.refine_mark_with_secondary(crop, cell.text, cell.score)
-                            elif mode == "mark" and cell.text:
-                                crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                                cell.text, cell.score = ocr.refine_mark_with_secondary(crop, cell.text, cell.score)
                             elif (
                                 cls.kind == "works"
                                 and mode == "text"

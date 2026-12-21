@@ -46,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Treat each page as an independent sheet (no cross-page state carry-over or cross-page mark consensus)",
     )
+    parser.add_argument(
+        "--backend",
+        choices=("onnxruntime", "openvino"),
+        default="onnxruntime",
+        help="OCR inference backend (default: onnxruntime; openvino requires requirements-openvino.txt)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Print per-page progress")
     parser.add_argument("--version", action="version", version=f"smetchik {__version__}")
     args = parser.parse_args(argv)
@@ -73,15 +79,16 @@ def main(argv: list[str] | None = None) -> int:
     if same_target:
         parser.error("output_json must not point to the same file as input_pdf")
 
-    # Configure thread limits BEFORE importing pymupdf / numpy / opencv / onnxruntime
+    # Configure thread limits BEFORE importing pypdfium2 / numpy / opencv / onnxruntime
     thread_str = str(args.threads)
     os.environ["OMP_NUM_THREADS"] = thread_str
     os.environ["OPENBLAS_NUM_THREADS"] = thread_str
     os.environ["MKL_NUM_THREADS"] = thread_str
 
     import cv2
-    import pymupdf
     from PIL import UnidentifiedImageError
+    from pypdf.errors import EmptyFileError, PdfReadError, PdfStreamError
+    from pypdfium2 import PdfiumError
 
     from smetchik.ocr_engine import DEFAULT_MODELS_DIR
     from smetchik.pipeline import _atomic_write_text, run_pipeline
@@ -98,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             verbose=args.verbose,
             use_tesseract=args.use_tesseract,
             independent_pages=args.independent_pages,
+            backend=args.backend,
         )
         _atomic_write_text(out_path, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     except (
@@ -108,8 +116,10 @@ def main(argv: list[str] | None = None) -> int:
         RuntimeError,
         cv2.error,
         UnidentifiedImageError,
-        pymupdf.FileDataError,
-        pymupdf.EmptyFileError,
+        EmptyFileError,
+        PdfReadError,
+        PdfStreamError,
+        PdfiumError,
     ) as exc:
         if args.verbose:
             raise

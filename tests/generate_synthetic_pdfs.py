@@ -5,9 +5,17 @@ from pathlib import Path
 from typing import Any
 
 import cv2
-import pymupdf as fitz
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from pypdf import PdfWriter
+
+from pathlib import Path as _Path
+import sys as _sys
+
+_SCRIPTS_DIR = str(_Path(__file__).resolve().parent.parent / "scripts")
+if _SCRIPTS_DIR not in _sys.path:
+    _sys.path.insert(0, _SCRIPTS_DIR)
+from pdf_build import add_rgb_image_page  # noqa: E402
 
 
 def _load_font(size: int, italic: bool = False) -> ImageFont.FreeTypeFont:
@@ -111,14 +119,9 @@ def _apply_scan_noise(img: np.ndarray, skew_deg: float = 0.0, rot_cw: int = 0, s
     return out
 
 
-def _img_to_pdf_page(doc: fitz.Document, img_bgr: np.ndarray, dpi: int = 200) -> None:
-    h, w = img_bgr.shape[:2]
-    pt_w = w * 72.0 / dpi
-    pt_h = h * 72.0 / dpi
-    page = doc.new_page(width=pt_w, height=pt_h)
-    ok, buf = cv2.imencode(".png", img_bgr)
-    assert ok
-    page.insert_image(fitz.Rect(0, 0, pt_w, pt_h), stream=buf.tobytes())
+def _img_to_pdf_page(doc: PdfWriter, img_bgr: np.ndarray, dpi: int = 200) -> None:
+    rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+    add_rgb_image_page(doc, Image.fromarray(rgb), dpi=float(dpi))
 
 
 def generate_synthetic_project(out_pdf: Path, noisy: bool = False) -> dict[str, Any]:
@@ -128,9 +131,8 @@ def generate_synthetic_project(out_pdf: Path, noisy: bool = False) -> dict[str, 
       - P3: Materials (Спецификация, rotated 270 CW when noisy)
       - P4: Blank / non-table sheet
     """
-    doc = fitz.open()
-
     # P1: Non-target sheet (Ведомость рабочих чертежей)
+    doc = PdfWriter()
     im1 = Image.new("RGB", (1654, 2339), (255, 255, 255))
     d1 = ImageDraw.Draw(im1)
     _draw_table(
@@ -220,8 +222,8 @@ def generate_synthetic_project(out_pdf: Path, noisy: bool = False) -> dict[str, 
     _img_to_pdf_page(doc, arr4)
 
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(out_pdf))
-    doc.close()
+    with out_pdf.open("wb") as fh:
+        doc.write(fh)
 
     etalon = {
         "materials": [
@@ -245,9 +247,8 @@ def generate_synthetic_project(out_pdf: Path, noisy: bool = False) -> dict[str, 
 
 
 def generate_blank_pdf(out_pdf: Path) -> None:
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    _ = page
+    doc = PdfWriter()
+    doc.add_blank_page(width=595, height=842)
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(out_pdf))
-    doc.close()
+    with out_pdf.open("wb") as fh:
+        doc.write(fh)
