@@ -1,10 +1,10 @@
 # Сметчик — разбор рабочей документации (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.1.0--local-blue)](#)
+[![Release](https://img.shields.io/badge/release-v1.1.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-80%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-83%20passed-brightgreen)](#запуск-тестов)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#разработка)
 
 **Русский** | [English](README.en.md)
@@ -26,8 +26,8 @@
 - **Python 3.10+** (проверено на Python `3.12.10`). На Windows скачайте официальный установщик с [python.org](https://www.python.org/downloads/) и при установке отметьте **«Add python.exe to PATH»**. Проверить установку: `python --version` (или `python3 --version` на Linux/macOS).
 - **Диск и память:** ~**321 MiB** на диске (чистый runtime `.venv` ~`290 MiB` + модели ~`31.13 MiB`; почти в **2× меньше** v1.0.0 за счёт отказа от `pymupdf` и выноса `scipy`/`pytest`/`pytesseract` в `requirements-dev.txt`). Страницы читаются потоково по одной.
 - **Получение проекта (выберите один способ):**
-  - **GitHub Releases (`v1.0.0`):** скачайте архив исходников (а также синтетический пример `demo_sample.pdf` и `demo_sample_expected.json` для проверки) со страницы [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0) и распакуйте.
-  - **Git:** `git clone --branch v1.0.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git` и перейдите в папку проекта (`cd hackathon2-smetchik`).
+  - **GitHub Releases (`v1.1.0`):** скачайте архив исходников (а также синтетический пример `demo_sample.pdf` и `demo_sample_expected.json` для проверки) со страницы [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) и распакуйте.
+  - **Git:** `git clone --branch v1.1.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git` и перейдите в папку проекта (`cd hackathon2-smetchik`).
 
 ## Установка
 
@@ -155,7 +155,7 @@ python -m venv .venv
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Ожидаемый результат: **`80 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
+Ожидаемый результат: **`83 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
 
 ## Время и ресурсы
 

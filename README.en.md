@@ -1,10 +1,10 @@
 # Smetchik — Engineering Documentation Parser (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.1.0--local-blue)](#)
+[![Release](https://img.shields.io/badge/release-v1.1.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
-[![Tests](https://img.shields.io/badge/tests-80%20passed-brightgreen)](#running-tests)
+[![Tests](https://img.shields.io/badge/tests-83%20passed-brightgreen)](#running-tests)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#development)
 
 [Русский](README.md) | **English**
@@ -26,8 +26,8 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 - **Python 3.10+** (verified on Python `3.12.10`). On Windows, install from [python.org](https://www.python.org/downloads/) and check **"Add python.exe to PATH"**. Verify with `python --version` (or `python3 --version` on Linux/macOS).
 - **Disk & RAM:** ~**321 MiB** on disk (runtime-only `.venv` ~`290 MiB` + models ~`31.13 MiB`; nearly **2× smaller** than v1.0.0 by dropping `pymupdf` and moving `scipy`/`pytest`/`pytesseract` into `requirements-dev.txt`). Pages are streamed one at a time.
 - **Get the project (pick one):**
-  - **GitHub Releases (`v1.0.0`):** download the source archive (plus synthetic `demo_sample.pdf` and `demo_sample_expected.json`) from [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0) and extract it.
-  - **Git:** `git clone --branch v1.0.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git && cd hackathon2-smetchik`
+  - **GitHub Releases (`v1.1.0`):** download the source archive (plus synthetic `demo_sample.pdf` and `demo_sample_expected.json`) from [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) and extract it.
+  - **Git:** `git clone --branch v1.1.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git && cd hackathon2-smetchik`
 
 ## Installation
 
@@ -155,7 +155,7 @@ Flags:
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Expected: **`80 passed`** (exit code `0`, with `requirements-dev.txt` installed).
+Expected: **`83 passed`** (exit code `0`, with `requirements-dev.txt` installed).
 
 ## Performance & Resources
 
