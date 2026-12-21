@@ -748,12 +748,12 @@
   }
   table.grid {
     width: 100%;
-    min-width: 720px;
+    min-width: 640px;
     border-collapse: collapse;
     table-layout: fixed;
     font-size: 12.5px;
   }
-  table.grid.has-cost { min-width: 900px; }
+  table.grid.has-cost { min-width: 860px; }
   table.grid thead th {
     position: sticky;
     top: 0;
@@ -794,7 +794,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  table.grid tbody td.wrap { white-space: normal; word-break: break-word; }
+  table.grid tbody td.wrap { white-space: normal; word-break: normal; overflow-wrap: break-word; }
   table.grid tbody td.num {
     text-align: right;
     font-family: var(--font-mono);
@@ -804,7 +804,9 @@
   table.grid th.col-check,
   table.grid td.col-check,
   table.grid th.col-anom,
-  table.grid td.col-anom {
+  table.grid td.col-anom,
+  table.grid th.col-del,
+  table.grid td.col-del {
     padding: var(--sp-1) 0;
     text-overflow: clip;
   }
@@ -2316,10 +2318,10 @@
       el.gridHead.innerHTML = `<tr>
         <th class="ctr col-check" style="width:36px" title="Проверено">✓</th>
         <th class="ctr" style="width:42px">Стр.</th>
-        <th style="width:48px">Поз.</th>
-        <th style="width:auto;min-width:210px">Наименование</th>
-        <th style="width:144px">Марка / ГОСТ</th>
-        <th style="width:54px">Ед.</th>
+        <th style="width:46px">Поз.</th>
+        <th style="width:auto;min-width:180px">Наименование</th>
+        <th style="width:130px">Марка / ГОСТ</th>
+        <th style="width:86px">Ед.</th>
         <th class="num" style="width:68px">Кол-во</th>
         ${showCost ? `<th class="num" style="width:86px">Цена, ${cur}</th><th class="num" style="width:94px">Сумма, ${cur}</th>` : ""}
         <th class="ctr col-anom" style="width:32px" title="Предупреждения и ошибки распознавания">▲</th>
@@ -2329,8 +2331,8 @@
       el.gridHead.innerHTML = `<tr>
         <th class="ctr col-check" style="width:36px" title="Проверено">✓</th>
         <th class="ctr" style="width:42px">Стр.</th>
-        <th style="width:auto;min-width:220px">Наименование работ</th>
-        <th style="width:64px">Ед.</th>
+        <th style="width:auto;min-width:200px">Наименование работ</th>
+        <th style="width:98px">Ед.</th>
         <th class="num" style="width:68px">Кол-во</th>
         ${showCost ? `<th class="num" style="width:86px">Цена, ${cur}</th><th class="num" style="width:94px">Сумма, ${cur}</th>` : ""}
         <th class="ctr col-anom" style="width:32px" title="Предупреждения и ошибки распознавания">▲</th>
@@ -2544,13 +2546,13 @@
       "<strong>Строки без читаемого количества.</strong> В автоматический <code>answer.json</code> они не включены, чтобы не подставлять ошибочные цифры. Кликните по <strong>?</strong> в колонке «Кол-во» (двойной клик по названию/марке/ед. правит текст), чтобы вписать число и перенести позицию в основную таблицу и Excel.";
     el.gridHead.innerHTML = `<tr>
       <th class="ctr" style="width:44px">Стр.</th>
-      <th class="ctr" style="width:66px">Раздел</th>
-      <th style="width:52px">Поз.</th>
+      <th class="ctr" style="width:62px">Раздел</th>
+      <th style="width:48px">Поз.</th>
       <th style="width:auto">Наименование</th>
-      <th style="width:150px">Марка / ГОСТ</th>
+      <th style="width:116px">Марка / ГОСТ</th>
       <th style="width:62px">Ед.</th>
-      <th class="num" style="width:72px">Кол-во</th>
-      <th style="width:170px">Причина</th>
+      <th class="num" style="width:58px">Кол-во</th>
+      <th style="width:128px">Причина</th>
     </tr>`;
     const q = state.search.trim().toLowerCase();
     const rows = state.unresolved.filter((u) => {
@@ -2633,13 +2635,13 @@
     });
     const cur = state.currency;
     el.gridHead.innerHTML = `<tr>
-      <th class="ctr" style="width:42px">№</th>
+      <th class="ctr" style="width:38px">№</th>
       <th style="width:auto">Наименование (сводная заявка)</th>
-      <th style="width:170px">Марка / ГОСТ</th>
-      <th style="width:68px">Ед.</th>
-      <th class="num" style="width:88px">Кол-во</th>
+      <th style="width:144px">Марка / ГОСТ</th>
+      <th style="width:84px">Ед.</th>
+      <th class="num" style="width:78px">Кол-во</th>
       ${state.showCost ? `<th class="num" style="width:94px">Цена, ${cur}</th><th class="num" style="width:108px">Сумма, ${cur}</th>` : ""}
-      <th class="ctr" style="width:74px">Листы</th>
+      <th class="ctr" style="width:64px">Листы</th>
       <th class="ctr" style="width:58px">Строк</th>
     </tr>`;
     if (!agg.length) {
