@@ -360,3 +360,99 @@ def test_e2e_offline_sys_audithook(tmp_path: Path):
     score = evaluate_answer(pred, etalon, match_page=True)
     assert blocked == [], f"Unexpected network audit events during offline solve: {blocked}"
     assert score["score"] >= 0.90, f"Offline audit-hook E2E score too low: {score}"
+
+
+def test_izm_and_kompl_units_in_works_and_materials():
+    """Ensure Russian 'изм' and border-clipped 'компл1'/'комп/' are kept, while garbage units stay dropped."""
+    from smetchik.parsers import ParsedRow, TableCell, is_valid_unit, normalize_unit, parse_works_table
+
+    for raw, expected in (
+        ("изм", "изм"),
+        ("изм.", "изм"),
+        ("измерение", "изм"),
+        ("компл1", "компл"),
+        ("комп/", "компл"),
+    ):
+        norm = normalize_unit(raw)
+        assert norm == expected, f"{raw!r} -> {norm!r} != {expected!r}"
+        assert is_valid_unit(norm), f"{norm!r} should be valid"
+
+    assert not is_valid_unit(normalize_unit("абвгд"))
+
+    def _row(cells: list[str]) -> ParsedRow:
+        return ParsedRow(cells=[TableCell(text=t, score=0.99, alignment={}) for t in cells])
+
+    rows = [
+        _row(["№", "Наименование работ", "Ед. изм.", "Кол-во"]),
+        _row(["1", "Испытание кабельной линии повышенным напряжением", "изм.", "6"]),
+        _row(["2", "Замер сопротивления изоляции мегаомметром", "изм", "14"]),
+        _row(["3", "Шум без валидной единицы", "абвгд", "9"]),
+    ]
+    wrks, *_ = parse_works_table(rows, page_num=1, col_roles={"num": 0, "name": 1, "unit": 2, "qty": 3}, header_rows=1)
+    assert [(w["unit"], w["qty"]) for w in wrks] == [("изм", 6), ("изм", 14)]
+
+
+def test_choose_continuation_roles_extra_trailing_cols_and_negative():
+    """Inherit prev_col_roles across headerless continuation with extra stamp columns, but reject shifted cols."""
+    from smetchik.parsers import ParsedRow, TableCell
+    from smetchik.pipeline import _choose_continuation_roles
+
+    def _row(cells: list[str]) -> ParsedRow:
+        return ParsedRow(cells=[TableCell(text=t, score=0.99, alignment={}) for t in cells])
+
+    prev_roles = {"pos": 0, "name": 1, "mark": 2, "unit": 4, "qty": 5}
+    fallback_roles = {"pos": 0, "name": 1, "mark": 2, "unit": 3, "qty": 4}
+
+    cont_rows = [
+        _row(["2.11", "Крышка лотка 200 мм", "", "DKC", "м", "450", "0.95", "", "ШТАМП", ""]),
+        _row(["2.12", "Модуль RJ-45", "KJ-C6", "Hyperline", "шт", "384", "0.02", "", "ООО", ""]),
+    ]
+    chosen = _choose_continuation_roles(cont_rows, prev_roles, fallback_roles, prev_n_cols=8, n_cols=10)
+    assert chosen == prev_roles
+
+    # Negative counterexample: columns genuinely shifted so fallback (3, 4) holds (unit, qty)
+    shifted_rows = [
+        _row(["1.1", "Кабель силовой", "ВВГ", "м", "120", "0.2", "", "", "", ""]),
+        _row(["1.2", "Муфта кабельная", "КВТп", "шт", "4", "0.5", "", "", "", ""]),
+    ]
+    chosen_shifted = _choose_continuation_roles(shifted_rows, prev_roles, fallback_roles, prev_n_cols=8, n_cols=10)
+    assert chosen_shifted == fallback_roles
+
+
+def test_table_detector_trailing_noisy_rows_and_low_support_cut_pruning():
+    """Recover 2 noisy trailing rows at true table bottom, prune fake partial cut, and never swallow title block."""
+    import cv2
+    import numpy as np
+
+    from smetchik.table_detector import detect_tables
+
+    h, w = 1000, 1400
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    col_xs = [80, 150, 560, 760, 920, 1020, 1120, 1220, 1340]  # 8 cols
+    row_ys = [100, 160, 210, 260, 310, 360, 410, 460, 510, 560]  # 9 rows (header + 8 data)
+    for y in row_ys:
+        cv2.line(img, (col_xs[0], y), (col_xs[-1], y), (0, 0, 0), 2)
+    for x in col_xs:
+        cv2.line(img, (x, row_ys[0]), (x, row_ys[-1]), (0, 0, 0), 2)
+
+    # Fake vertical scribble cutting middle of col 5 (Кол-во) in ONLY 2 rows -> must be pruned
+    cv2.line(img, (1070, row_ys[1]), (1070, row_ys[2]), (0, 0, 0), 2)
+    cv2.line(img, (1070, row_ys[5]), (1070, row_ys[6]), (0, 0, 0), 2)
+    # Two vertical scribble strokes inside each of the LAST 2 rows -> both rows must still be kept
+    for r_i in (7, 8):
+        cv2.line(img, (640, row_ys[r_i] + 2), (640, row_ys[r_i + 1] - 2), (0, 0, 0), 2)
+        cv2.line(img, (1170, row_ys[r_i] + 2), (1170, row_ys[r_i + 1] - 2), (0, 0, 0), 2)
+
+    # Negative check: separate GOST title block far below (missing continuity, dense extra verticals)
+    tb_x1, tb_x2, tb_y1, tb_y2 = 600, 1340, 740, 940
+    for y in range(tb_y1, tb_y2 + 1, 40):
+        cv2.line(img, (tb_x1, y), (tb_x2, y), (0, 0, 0), 2)
+    for x in range(tb_x1, tb_x2 + 1, 60):
+        cv2.line(img, (x, tb_y1), (x, tb_y2), (0, 0, 0), 2)
+
+    tables = detect_tables(img)
+    assert len(tables) == 1, f"Expected 1 main table (excluding title block), got {len(tables)}"
+    t = tables[0]
+    assert t.n_rows == 9, f"Expected all 9 rows incl. 2 noisy trailing rows, got {t.n_rows} ({t.row_cuts})"
+    assert t.n_cols == 8, f"Expected 8 cols after pruning fake cut, got {t.n_cols} ({t.col_cuts})"
+    assert t.bbox[3] <= row_ys[-1] + 10, f"Swallowed area below table: {t.bbox}"

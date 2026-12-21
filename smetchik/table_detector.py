@@ -407,6 +407,48 @@ def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRe
                     break
             end_idx += 1
 
+        # Recover 1-2 noisy trailing rows ONLY at the true table bottom
+        # (e.g. heavy scribbles inside Кол-во/Масса with intact outer borders and matching row height).
+        if end_idx - start_idx >= 3 and end_idx < len(row_lines):
+            body_hs = [row_lines[j + 1] - row_lines[j] for j in range(start_idx + 1, end_idx - 1)]
+            if not body_hs:
+                body_hs = [row_lines[j + 1] - row_lines[j] for j in range(start_idx, end_idx - 1)]
+            med_h = float(np.median(body_hs)) if body_hs else 0.0
+            cur = end_idx
+            for _ in range(2):
+                if cur >= len(row_lines):
+                    break
+                ry1, ry2 = row_lines[cur - 1], row_lines[cur]
+                rh = ry2 - ry1
+                if (
+                    rh < 18
+                    or rh > h * 0.14
+                    or (med_h > 0 and not (0.65 * med_h <= rh <= 1.45 * med_h))
+                    or _overlaps_excluded(ry1, ry2, exclude_y_ranges)
+                    or not _has_outer_borders(v_mask, ry1, ry2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                ):
+                    break
+                t_ok, t_mr, t_extra = _band_metrics(v_mask, ry1, ry2, cand_col_cuts, tol=16)
+                if (not t_ok) and t_mr >= 0.70 and t_extra <= 4:
+                    cur += 1
+                else:
+                    break
+            if cur > end_idx:
+                if cur >= len(row_lines):
+                    is_table_end = True
+                else:
+                    ny1, ny2 = row_lines[cur - 1], row_lines[cur]
+                    nh = ny2 - ny1
+                    is_table_end = (
+                        nh > h * 0.14
+                        or nh < 18
+                        or _overlaps_excluded(ny1, ny2, exclude_y_ranges)
+                        or not _has_outer_borders(v_mask, ny1, ny2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                        or _band_metrics(v_mask, ny1, ny2, cand_col_cuts, tol=16)[1] < 0.50
+                    )
+                if is_table_end:
+                    end_idx = cur
+
         final_rows = row_lines[start_idx:end_idx]
         if len(final_rows) < 3:
             return None
@@ -421,6 +463,26 @@ def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRe
             col_cuts = cand_col_cuts
 
         col_cuts = _strip_outer_margin_cols(h_mask, col_cuts, final_rows)
+
+        # Prune spurious inner cuts supported by fewer than 35% of rows (e.g. vertical scribble strokes).
+        if len(final_rows) >= 5 and len(col_cuts) >= 5:
+            n_bands = len(final_rows) - 1
+            kept_inner: list[int] = []
+            for cx in col_cuts[1:-1]:
+                xa = max(0, cx - 16)
+                xb = min(w, cx + 17)
+                hits = 0
+                for ri in range(n_bands):
+                    ry1, ry2 = final_rows[ri], final_rows[ri + 1]
+                    bh = max(1, ry2 - ry1)
+                    cov = float(np.sum(np.max(v_mask[ry1:ry2, xa:xb] > 0, axis=1))) / float(bh)
+                    if cov >= 0.45:
+                        hits += 1
+                if hits / float(n_bands) >= 0.35:
+                    kept_inner.append(cx)
+            pruned = [col_cuts[0]] + kept_inner + [col_cuts[-1]]
+            if 4 <= len(pruned) < len(col_cuts):
+                col_cuts = pruned
 
         return TableRegion(
             bbox=(col_cuts[0], y_top, col_cuts[-1], y_bot),

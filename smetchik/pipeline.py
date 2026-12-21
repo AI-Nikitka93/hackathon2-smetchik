@@ -194,6 +194,46 @@ def _extract_header_texts(
     return [[_bucket_to_text_score(cell_boxes)[0] for cell_boxes in row_cells] for row_cells in grid]
 
 
+def _score_col_roles(raw_rows: list[ParsedRow], roles: dict[str, int]) -> tuple[int, int]:
+    u_idx = roles.get("unit")
+    q_idx = roles.get("qty")
+    if u_idx is None or q_idx is None:
+        return (0, 0)
+    pair_hits = 0
+    unit_hits = 0
+    for row in raw_rows:
+        if u_idx >= len(row.cells) or q_idx >= len(row.cells):
+            continue
+        ru = row.cells[u_idx].text
+        rq = row.cells[q_idx].text
+        nu = normalize_unit(ru)
+        u_ok = is_valid_unit(nu)
+        if u_ok:
+            unit_hits += 1
+        q_ok = parse_qty(rq) is not None or bool(expand_dual_values(ru, rq))
+        if u_ok and q_ok:
+            pair_hits += 1
+    return (pair_hits, unit_hits)
+
+
+def _choose_continuation_roles(
+    raw_rows: list[ParsedRow],
+    prev_col_roles: dict[str, int],
+    fallback_roles: dict[str, int],
+    prev_n_cols: int | None,
+    n_cols: int,
+) -> dict[str, int]:
+    if not prev_col_roles or not all(0 <= idx < n_cols for idx in prev_col_roles.values()):
+        return fallback_roles
+    if prev_n_cols == n_cols:
+        return prev_col_roles
+    prev_score = _score_col_roles(raw_rows, prev_col_roles)
+    fb_score = _score_col_roles(raw_rows, fallback_roles)
+    if prev_score[0] > 0 and prev_score >= fb_score:
+        return prev_col_roles
+    return fallback_roles
+
+
 def run_pipeline(
     pdf_path: str | Path,
     models_dir: str | Path = DEFAULT_MODELS_DIR,
@@ -429,15 +469,17 @@ def run_pipeline(
                     hdr_slice = []
                 mode_by_col: dict[int, str] = {}
                 if cls.kind == "materials":
+                    fallback_roles = map_materials_columns(hdr_slice, table.n_cols)
                     if (
                         cls.header_rows == 0
                         and prev_kind == "materials"
                         and prev_col_roles
-                        and prev_n_cols == table.n_cols
                     ):
-                        col_roles = prev_col_roles
+                        col_roles = _choose_continuation_roles(
+                            raw_rows, prev_col_roles, fallback_roles, prev_n_cols, table.n_cols
+                        )
                     else:
-                        col_roles = map_materials_columns(hdr_slice, table.n_cols)
+                        col_roles = fallback_roles
                     role_specs = (
                         ("pos", 0, "pos"),
                         ("name", 1, "text"),
@@ -446,15 +488,17 @@ def run_pipeline(
                         ("qty", 6, "numeric"),
                     )
                 else:
+                    fallback_roles = map_works_columns(hdr_slice, table.n_cols)
                     if (
                         cls.header_rows == 0
                         and prev_kind == "works"
                         and prev_col_roles
-                        and prev_n_cols == table.n_cols
                     ):
-                        col_roles = prev_col_roles
+                        col_roles = _choose_continuation_roles(
+                            raw_rows, prev_col_roles, fallback_roles, prev_n_cols, table.n_cols
+                        )
                     else:
-                        col_roles = map_works_columns(hdr_slice, table.n_cols)
+                        col_roles = fallback_roles
                     role_specs = (
                         ("num", 0, "pos"),
                         ("name", 1, "text"),
