@@ -245,6 +245,58 @@ def _has_outer_borders(
     return True
 
 
+def _is_colored_stamp_cut(bgr: np.ndarray, x: int, y1: int, y2: int, tol: int = 8) -> bool:
+    """Return True if a detected vertical cut is predominantly bright colored ink (stamp/pen), not black print."""
+    h, w = bgr.shape[:2]
+    xa, xb = max(0, x - tol), min(w, x + tol + 1)
+    ya, yb = max(0, y1), min(h, y2)
+    if xb <= xa or yb <= ya:
+        return False
+    patch = bgr[ya:yb, xa:xb, :3]
+    chroma = np.max(patch, axis=2) - np.min(patch, axis=2)
+    dark = np.min(patch, axis=2) < 190
+    ink = int(np.sum(dark))
+    if ink < 20:
+        return False
+    colored_rows = np.any((chroma >= 45) & dark, axis=1)
+    black_rows = np.any((chroma < 25) & (np.max(patch, axis=2) < 150), axis=1)
+    col_ratio = float(np.mean(colored_rows))
+    blk_ratio = float(np.mean(black_rows))
+    return col_ratio >= 0.30 and col_ratio > blk_ratio
+
+
+def _maybe_remove_stamp_fake_cols(bgr: np.ndarray, tables: list[TableRegion]) -> list[TableRegion]:
+    """On chromatic scans, drop fake vertical column cuts caused strictly by colored rubber stamps."""
+    if not tables or bgr.ndim < 3 or bgr.shape[2] < 3:
+        return tables
+    rgb_view = bgr[:, :, :3]
+    chroma = np.max(rgb_view, axis=2) - np.min(rgb_view, axis=2)
+    if float(np.mean(chroma >= 45)) < 0.002:
+        return tables
+    gmax = np.max(rgb_view, axis=2)
+    stamp_free = cv2.cvtColor(gmax, cv2.COLOR_GRAY2BGR)
+    stamp_tables = detect_tables(stamp_free, _allow_split=False, _use_illum_norm=False)
+    if len(stamp_tables) != len(tables):
+        return tables
+    out: list[TableRegion] = []
+    changed = False
+    for orig, st in zip(tables, stamp_tables):
+        if (
+            4 <= st.n_cols < orig.n_cols
+            and st.n_rows >= orig.n_rows
+            and abs(st.bbox[0] - orig.bbox[0]) <= 20
+            and abs(st.bbox[2] - orig.bbox[2]) <= 20
+        ):
+            # Confirm every dropped inner cut was genuinely colored stamp ink (never a black border)
+            dropped = [cx for cx in orig.col_cuts[1:-1] if all(abs(cx - sx) > 16 for sx in st.col_cuts)]
+            if dropped and all(_is_colored_stamp_cut(bgr, cx, orig.bbox[1], orig.bbox[3]) for cx in dropped):
+                out.append(st)
+                changed = True
+                continue
+        out.append(orig)
+    return out if changed else tables
+
+
 def detect_tables(
     bgr: np.ndarray, *, _allow_split: bool = True, _use_illum_norm: bool = False
 ) -> list[TableRegion]:
@@ -365,8 +417,8 @@ def detect_tables(
                 break
             ok, mr, extra_count = _band_metrics(v_mask, ry1, ry2, cand_col_cuts, tol=16)
             if not ok:
-                # Bridge a single full-width merged section-heading row (outer borders intact,
-                # no extra grid verticals, compact height, next row resumes canonical columns).
+                # Bridge 1-5 consecutive full-width merged section/subtitle rows (outer borders intact,
+                # no extra grid verticals, compact height, canonical columns resume below).
                 bridged = False
                 if (
                     extra_count == 0
@@ -374,13 +426,33 @@ def detect_tables(
                     and _has_outer_borders(v_mask, ry1, ry2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
                     and end_idx + 1 < len(row_lines)
                 ):
-                    ny1, ny2 = row_lines[end_idx], row_lines[end_idx + 1]
-                    if (
-                        (ny2 - ny1) <= h * 0.45
-                        and not _overlaps_excluded(ny1, ny2, exclude_y_ranges)
-                        and _band_matches_cols(v_mask, ny1, ny2, cand_col_cuts, tol=16)[0]
-                    ):
-                        bridged = True
+                    for k in (1, 2, 3, 4, 5):
+                        if end_idx + k >= len(row_lines):
+                            break
+                        chain_ok = True
+                        for step_idx in range(end_idx, end_idx + k - 1):
+                            sy1, sy2 = row_lines[step_idx], row_lines[step_idx + 1]
+                            if (
+                                (sy2 - sy1) > h * 0.12
+                                or _overlaps_excluded(sy1, sy2, exclude_y_ranges)
+                                or not _has_outer_borders(v_mask, sy1, sy2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                            ):
+                                chain_ok = False
+                                break
+                            _sok, _smr, sextra = _band_metrics(v_mask, sy1, sy2, cand_col_cuts, tol=16)
+                            if sextra != 0:
+                                chain_ok = False
+                                break
+                        if not chain_ok:
+                            break
+                        ny1, ny2 = row_lines[end_idx + k - 1], row_lines[end_idx + k]
+                        if (
+                            (ny2 - ny1) <= h * 0.45
+                            and not _overlaps_excluded(ny1, ny2, exclude_y_ranges)
+                            and _band_matches_cols(v_mask, ny1, ny2, cand_col_cuts, tol=16)[0]
+                        ):
+                            bridged = True
+                            break
                 # Bridge 1-2 compact rows crossed by a circular rubber stamp or faint Excel grid
                 # (outer borders intact, mr >= 0.55, extra_count <= 4, canonical row resumes below).
                 if (
@@ -528,11 +600,11 @@ def detect_tables(
     # Pass 1: standard-width GOST tables (exact existing behavior)
     tables = _run_pass((0.45, 0.35), min_span_ratio=0.48, max_tables=3)
     if tables:
-        return tables
+        return _maybe_remove_stamp_fake_cols(bgr, tables) if (_allow_split and not _use_illum_norm) else tables
     # Pass 2: narrow side/embedded tables on wide A2/A3 sheets (only if Pass 1 found nothing)
     tables = _run_pass((0.26,), min_span_ratio=0.28, max_tables=4)
     if tables:
-        return tables
+        return _maybe_remove_stamp_fake_cols(bgr, tables) if (_allow_split and not _use_illum_norm) else tables
     # Pass 3: side-by-side two-page spread separated by a clean vertical white gutter
     if _allow_split and w > int(h * 1.15):
         combined = ((h_mask > 0) | (v_mask > 0)).astype(np.uint8)
@@ -577,6 +649,17 @@ def detect_tables(
         illum_tables = detect_tables(bgr, _allow_split=True, _use_illum_norm=True)
         if illum_tables:
             return illum_tables
+        # Final fallback: suppress bright red/blue/green rubber stamps via max(R, G, B)
+        # strictly for ruling-line geometry when the image is chromatic and earlier passes missed.
+        if bgr.ndim == 3 and bgr.shape[2] >= 3:
+            rgb_view = bgr[:, :, :3]
+            chroma = np.max(rgb_view, axis=2) - np.min(rgb_view, axis=2)
+            if float(np.mean(chroma >= 35)) >= 0.001:
+                gmax = np.max(rgb_view, axis=2)
+                stamp_free = cv2.cvtColor(gmax, cv2.COLOR_GRAY2BGR)
+                stamp_tables = detect_tables(stamp_free, _allow_split=False, _use_illum_norm=True)
+                if stamp_tables:
+                    return stamp_tables
     return []
 
 

@@ -85,6 +85,18 @@ def test_belarus_nrr_2022_units_valid_and_negative_guards():
         ("фундамент (для одной опоры", "фундамент"),
         ("м3 железобетона звеньев", "м3"),
         ("т стальных конструкций", "т"),
+        ("изделие", "изделие"),
+        ("100 отверстий", "100отверстий"),
+        ("час", "ч"),
+        ("100 м3 по наружному очертанию конструкции крепей (в проходке", "100м3"),
+        ("100 м бурения", "100м"),
+        ("100 м2 проемов", "100м2"),
+        ("100 м2 оштукатуриваемой поверхности", "100м2"),
+        ("100 м3 в деле", "100м3"),
+        ("100 м3 раствора", "100м3"),
+        ("100 шт. штанг", "100шт"),
+        ("м3 конструктивного объема свай", "м3"),
+        ("сутки откачки", "сут"),
         ("компл1", "компл"),
         ("комп/", "компл"),
     ]
@@ -323,3 +335,77 @@ def test_belarus_road_pdf_end_to_end_offline(tmp_path: Path):
     print("BELARUS_ROADS_SCORE:", score)
     assert score["works"]["f1"] >= 0.88, f"Road works F1={score['works']} pred={pred['works']}"
     assert score["score"] >= 0.90, f"Road total score too low: {score}"
+
+
+def test_table_detector_bridges_multi_row_merged_sections_and_stops_at_stamp():
+    """Recover full table when 2-4 consecutive merged section rows sit below the header (e.g. NRR sq64 p10)."""
+    h, w = 1000, 1100
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    xs = [80, 260, 800, 910, 1020]
+    ys = [100, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600]
+    for y in ys:
+        cv2.line(img, (xs[0], y), (xs[-1], y), (0, 0, 0), 2)
+    # Outer borders span full table height
+    cv2.line(img, (xs[0], ys[0]), (xs[0], ys[-1]), (0, 0, 0), 2)
+    cv2.line(img, (xs[-1], ys[0]), (xs[-1], ys[-1]), (0, 0, 0), 2)
+    # Header row + data rows (indices 0, 3, 4, 5, 9, 10, 11) have all inner verticals;
+    # rows 1..2 (2 merged) and 6..8 (3 merged) omit inner verticals (extra_count=0).
+    for r in (0, 3, 4, 5, 9, 10, 11):
+        for x in xs[1:-1]:
+            cv2.line(img, (x, ys[r]), (x, ys[r + 1]), (0, 0, 0), 2)
+
+    # Separate dense GOST title block far below must NOT be swallowed
+    for y in range(740, 921, 36):
+        cv2.line(img, (480, y), (1020, y), (0, 0, 0), 2)
+    for x in range(480, 1021, 54):
+        cv2.line(img, (x, 740), (x, 920), (0, 0, 0), 2)
+
+    tables = detect_tables(img)
+    assert len(tables) == 1
+    assert tables[0].n_cols == 4
+    assert tables[0].n_rows == len(ys) - 1
+    assert tables[0].bbox[3] < 650
+
+
+def test_parse_materials_table_countable_noun_shift_does_not_split_continuation():
+    """Column-shifted NRR noun ('плита') with no qty must merge into the previous material item."""
+    from smetchik.parsers import parse_materials_table
+
+    def _row(cells: list[str]) -> ParsedRow:
+        return ParsedRow(cells=[TableCell(text=t, score=0.99, alignment={}) for t in cells])
+
+    rows = [
+        _row(["Поз.", "Наименование", "Марка", "Ед. изм.", "Кол-во"]),
+        _row(["1.1", "Шкаф распределительный напольный", "ЩРН-36", "шт", "2"]),
+        _row(["", "в сборе с монтажной панелью", "", "плита", ""]),
+    ]
+    mats, _ = parse_materials_table(
+        rows,
+        page_num=1,
+        col_roles={"pos": 0, "name": 1, "mark": 2, "unit": 3, "qty": 4},
+        header_rows=1,
+    )
+    assert len(mats) == 1
+    assert "в сборе с монтажной панелью" in mats[0]["name"]
+
+
+def test_table_detector_red_stamp_max_rgb_fallback():
+    """Verify bright red/blue rubber stamp suppression via max(R, G, B) recovers grid lines."""
+    h, w = 900, 1200
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    xs = [100, 180, 620, 820, 980, 1120]
+    ys = [120, 180, 240, 300, 360, 420, 480]
+    for y in ys:
+        cv2.line(img, (xs[0], y), (xs[-1], y), (110, 110, 110), 2)
+    for x in xs:
+        cv2.line(img, (x, ys[0]), (x, ys[-1]), (110, 110, 110), 2)
+    # Paint dense bright-red rubber stamp strokes across the interior/right border
+    for cy in range(160, 460, 95):
+        cv2.circle(img, (980, cy), 55, (10, 10, 235), 8)
+        cv2.line(img, (750, cy), (1135, cy + 12), (10, 10, 235), 6)
+
+    tables = detect_tables(img)
+    assert len(tables) == 1
+    assert tables[0].n_cols == 5
+    assert tables[0].n_rows == 6
+
