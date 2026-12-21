@@ -96,11 +96,24 @@ def _has_header_keywords(row_texts: list[str]) -> bool:
         "nn",
         "изм",
         "u3m",
+        "объем",
+        "вид работ",
+        "вид работы",
+        "виды работ",
+        "обоснов",
+        "шифр",
+        "расценк",
+        "стоимост",
+        "пикет",
+        "площад",
     )
     kol_re = re.compile(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])")
+    pk_plus_re = re.compile(r"(?<![а-яёa-z])пк\+(?![а-яёa-z0-9])")
     joined = _norm(" ".join(row_texts))
     hits = sum(1 for kw in kws if kw in joined)
     if kol_re.search(joined):
+        hits += 1
+    if pk_plus_re.search(joined) or any(_norm(c) == "пк" for c in row_texts):
         hits += 1
     if hits < 2:
         return False
@@ -109,13 +122,13 @@ def _has_header_keywords(row_texts: list[str]) -> bool:
     if (
         len(non_empty) >= 3
         and re.fullmatch(r"\d+(?:\.\d+)*[а-яёa-z]?[.)]?", non_empty[0], flags=re.IGNORECASE)
-        and any(re.fullmatch(r"\d+(?:[.,]\d+)?", c) for c in non_empty[1:])
+        and any(re.fullmatch(r"\d+(?:[.,]\d+)?(?:/\d+(?:[.,]\d+)?)?", c) for c in non_empty[1:])
     ):
         return False
     cell_hits = 0
     for cell in row_texts:
         cn = _norm(cell)
-        if cn and (any(kw in cn for kw in kws) or kol_re.search(cn)):
+        if cn and (any(kw in cn for kw in kws) or kol_re.search(cn) or pk_plus_re.search(cn) or cn == "пк"):
             cell_hits += 1
     return cell_hits >= 2
 
@@ -179,6 +192,8 @@ def classify_table(
         wrk_hdr += 4
     if re.search(r"ведомост\w*\s+о[бд][ъь]?ем\w*\s+(?:ра[бд]от|смр|строительно[\s-]+монтажных)|\bведомост\w*\s+строительно[\s-]+монтажных\s+ра[бд]от\b|\bведомост\w*\s+ра[бд]от\b", tb_norm):
         wrk_hdr += 5
+    if re.search(r"ведомост\w*\s+(?:дорожн\w*\s+знак\w*|огражден\w*|водопропускн\w*\s+труб\w*)", tb_norm):
+        wrk_hdr += 3
     if re.search(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])", header_joined) and not re.search(r"марка|поставщ|масса", header_joined):
         wrk_hdr += 2
     if re.search(r"(?:ед|ed)\.?\s*[иu][з3]м|\bед\b", header_joined) and 4 <= n_cols <= 6:

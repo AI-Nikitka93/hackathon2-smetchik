@@ -48,9 +48,21 @@ def _cluster_positions(indices: np.ndarray, min_gap: int = 8) -> list[int]:
     return [int(round(np.mean(g))) for g in groups]
 
 
-def _extract_line_masks(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _normalize_illumination(gray: np.ndarray) -> np.ndarray:
+    """Flatten uneven shadows/vignetting on heavy scans while leaving bright pages unchanged."""
+    h, w = gray.shape
+    sigma = max(25.0, min(h, w) / 28.0)
+    bg = cv2.GaussianBlur(gray, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    bg = np.maximum(bg, 16)
+    norm = (gray.astype(np.float32) * 240.0) / bg.astype(np.float32)
+    return np.clip(norm, 0, 255).astype(np.uint8)
+
+
+def _extract_line_masks(gray: np.ndarray, normalize_illum: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Extract horizontal and vertical ruling line masks robustly for scanned/curved CAD pages."""
     h, w = gray.shape
+    if normalize_illum:
+        gray = _normalize_illumination(gray)
     bw = cv2.adaptiveThreshold(
         gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 10
     )
@@ -233,7 +245,9 @@ def _has_outer_borders(
     return True
 
 
-def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRegion]:
+def detect_tables(
+    bgr: np.ndarray, *, _allow_split: bool = True, _use_illum_norm: bool = False
+) -> list[TableRegion]:
     """Detect main grid tables on a GOST/SPDS engineering drawing or specification page.
 
     Automatically excludes:
@@ -250,7 +264,7 @@ def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRe
     else:
         gray = bgr
     h, w = gray.shape
-    h_mask, v_mask = _extract_line_masks(gray)
+    h_mask, v_mask = _extract_line_masks(gray, normalize_illum=_use_illum_norm)
 
     def _overlaps_excluded(ya: int, yb: int, excluded: list[tuple[int, int]]) -> bool:
         return any(ya < ey2 and yb > ey1 for ey1, ey2 in excluded)
@@ -534,8 +548,8 @@ def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRe
                     best_sum = strip_sum
                     best_x = cx
             if best_sum <= 4:
-                left_tables = detect_tables(bgr[:, :best_x], _allow_split=False)
-                right_tables = detect_tables(bgr[:, best_x:], _allow_split=False)
+                left_tables = detect_tables(bgr[:, :best_x], _allow_split=False, _use_illum_norm=_use_illum_norm)
+                right_tables = detect_tables(bgr[:, best_x:], _allow_split=False, _use_illum_norm=_use_illum_norm)
                 if len(left_tables) + len(right_tables) >= 2:
                     merged: list[TableRegion] = []
                     for t in left_tables:
@@ -559,6 +573,10 @@ def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRe
                             )
                         )
                     return merged
+    if not _use_illum_norm and _allow_split and float(np.std(gray)) >= 8.0:
+        illum_tables = detect_tables(bgr, _allow_split=True, _use_illum_norm=True)
+        if illum_tables:
+            return illum_tables
     return []
 
 
