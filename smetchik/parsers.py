@@ -49,12 +49,17 @@ _UNIT_EXACT_MAP = {
     "м": "м",
     "пм": "п.м",
     "п.м": "п.м",
+    "п/м": "п.м",
     "мп": "м.п",
     "м.п": "м.п",
     "м.п.": "м.п",
+    "м.пог": "м.п",
+    "м.пог.": "м.п",
     "погм": "пог.м",
     "пог.м": "пог.м",
     "пог.м.": "пог.м",
+    "100п.м": "100п.м",
+    "тыс.м3": "тыс.м3",
     "м2": "м2",
     "м²": "м2",
     "м^2": "м2",
@@ -70,12 +75,22 @@ _UNIT_EXACT_MAP = {
     "км": "км",
     "кг": "кг",
     "т": "т",
+    "га": "га",
     "компл": "компл",
     "комплект": "компл",
     "к-т": "компл",
+    "к-кт": "компл",
+    "комп": "компл",
     "упак": "упак",
+    "упаковка": "упак",
     "пач": "пач",
+    "пачка": "пач",
     "кор": "кор",
+    "коробка": "кор",
+    "бухта": "бухта",
+    "рулон": "рулон",
+    "мешок": "мешок",
+    "банка": "банка",
     "100шт": "100шт",
     "1000шт": "1000шт",
     "тыс.шт": "тыс.шт",
@@ -154,10 +169,11 @@ def normalize_unit(raw: str) -> str:
 
 
 _UNIT_EXACT_PREFIXES = (
-    "шт", "м", "м2", "м3", "км", "кг", "т", "г", "л", "п.м", "м.п", "пог.м",
+    "шт", "м", "м2", "м3", "км", "кг", "т", "г", "л", "га", "п.м", "м.п", "пог.м",
     "компл", "участок", "стр.дл", "уч",
-    "пар", "ед", "уп", "упак", "пач", "кор", "бухт", "рул", "лист", "изд",
-    "100шт", "1000шт", "тыс.шт", "маш.-ч", "чел.-ч",
+    "пар", "ед", "уп", "упак", "пач", "кор", "бухт", "бухта", "рул", "рулон",
+    "мешок", "банка", "лист", "изд",
+    "100шт", "1000шт", "100п.м", "тыс.шт", "тыс.м3", "маш.-ч", "чел.-ч",
 )
 
 
@@ -169,9 +185,9 @@ def is_valid_unit(u: str) -> bool:
         return True
     if any(low.startswith(p + ".") for p in ("км", "п", "стр", "шт", "уч", "компл", "изд", "ед", "уп")):
         return len(low) <= 16
-    if re.fullmatch(r"\d+(?:м[23]?|шт)", low):
+    if re.fullmatch(r"\d+(?:м[23]?|шт|п\.?м)", low):
         return True
-    if re.fullmatch(r"(?:пог\.?м|м\.?п|маш\.?-?ч|чел\.?-?ч|тыс\.?шт|к-т)", low):
+    if re.fullmatch(r"(?:пог\.?м|м\.?п|м\.?пог|п/м|маш\.?-?ч|чел\.?-?ч|тыс\.?(?:шт|м[23]?)|к-?кт|к-т)", low):
         return True
     return False
 
@@ -194,8 +210,8 @@ def parse_qty(raw: str) -> int | float | None:
     s = _clean_number_str(raw)
     if not s or re.fullmatch(r"-+", s):
         return None
-    # Strip trailing OCR punctuation (e.g. '4.' -> '4') and normalize decimal comma
-    s = s.replace(",", ".").rstrip(".")
+    # Strip trailing OCR punctuation / GOST footnote asterisks (e.g. '4.' -> '4', '10*' -> '10')
+    s = s.replace(",", ".").rstrip("*.")
     m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
     if not m:
         return None
@@ -214,7 +230,8 @@ def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | flo
     if not u_str and not q_str:
         return []
 
-    u_parts = [p.strip() for p in u_str.split("/") if p.strip()]
+    u_protected = re.sub(r"(?i)(?<![а-яёa-z])п\s*/\s*м(?![а-яёa-z])", "п.м", u_str)
+    u_parts = [p.strip() for p in u_protected.split("/") if p.strip()]
     q_parts = [p.strip() for p in q_str.replace("−", "-").replace("–", "-").replace("—", "-").split("/")]
     # Drop completely empty parts caused by stray leading/trailing spaces only if no slash
     if "/" in q_str:
@@ -424,12 +441,20 @@ def _is_required_materials_header(text: str) -> bool:
     )
 
 
-def _is_section_heading_materials(name: str, pos: str, alignment: dict[str, float]) -> bool:
+def _is_section_heading_materials(
+    name: str,
+    pos: str,
+    alignment: dict[str, float],
+    has_unit_and_qty: bool = False,
+) -> bool:
     """Detect GOST Specification section headings like 'ОБЩАЯ ЧАСТЬ', '1. ОБОРУДОВАНИЕ'."""
     if not name:
         return False
-    # If pos is dotted item number like '1.1', '5.2', it's an item, never a section heading
+    # Dotted item numbers like '1.1', '5.2' are always items, never section headings
     if re.fullmatch(r"\d+\.\d+(?:\.\d+)*", pos.strip()):
+        return False
+    # Non-dotted integer/alnum pos ('1', '1а', 'А1') overrides ALL-CAPS heading ONLY when unit+qty are present
+    if has_unit_and_qty and _is_pos_like(pos):
         return False
     # Leading X.Y inside name means item row
     if re.match(r"^\d+\.\d+\s+", name.strip()):
@@ -478,7 +503,7 @@ def map_materials_columns(header_rows: list[list[str]], n_cols: int) -> dict[str
     roles: dict[str, int] = {}
     for c, txt in enumerate(combined):
         t = txt.strip()
-        if "pos" not in roles and re.search(r"\bпоз|п_?з|\bп_?3\b", t):
+        if "pos" not in roles and re.search(r"\bп[оo]з|п_?з|\bп_?3\b", t):
             roles["pos"] = c
         elif "name" not in roles and re.search(r"наименов|характер", t):
             roles["name"] = c
@@ -604,8 +629,14 @@ def parse_materials_table(
             last_items = []
             continue
 
-        # Exclude GOST section headings (even if stray duplicate unit/qty appears on the row)
-        if _is_section_heading_materials(raw_name, raw_pos, c_name.alignment):
+        norm_u = normalize_unit(raw_unit)
+        valid_u = is_valid_unit(norm_u)
+        qty_val = parse_qty(raw_qty)
+        pairs = [(u, q) for u, q in expand_dual_values(raw_unit, raw_qty) if is_valid_unit(u)]
+
+        # Exclude GOST section headings (empty pos always skipped even with stray unit/qty;
+        # integer/alnum pos skipped unless row actually carries a valid unit + positive qty).
+        if _is_section_heading_materials(raw_name, raw_pos, c_name.alignment, has_unit_and_qty=bool(pairs)):
             last_item = None
             last_items = []
             continue
@@ -623,11 +654,6 @@ def parse_materials_table(
             lead_pos, rest_name = _extract_leading_pos(name)
             if lead_pos == pos:
                 name = rest_name
-
-        norm_u = normalize_unit(raw_unit)
-        valid_u = is_valid_unit(norm_u)
-        qty_val = parse_qty(raw_qty)
-        pairs = [(u, q) for u, q in expand_dual_values(raw_unit, raw_qty) if is_valid_unit(u)]
 
         has_pos = _is_pos_like(pos)
 

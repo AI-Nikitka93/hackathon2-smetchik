@@ -784,3 +784,90 @@ def test_ocr_engine_rejects_unknown_model_hash(tmp_path):
     unknown.write_bytes(b"abc")
     with pytest.raises(ValueError, match="no pinned SHA-256"):
         _verify_model_sha256(unknown)
+
+
+def test_materials_all_caps_integer_and_alnum_pos():
+    """GAP-001: ALL-CAPS items with integer/alnum pos must survive while empty-pos headings are skipped."""
+    rows = [
+        ParsedRow([_cell("Поз."), _cell("Наименование"), _cell("Марка"), _cell(""), _cell(""), _cell("Ед."), _cell("Кол.")]),
+        ParsedRow([_cell(""), _cell("1. ЭЛЕКТРООБОРУДОВАНИЕ", True), _cell(""), _cell(""), _cell(""), _cell("км"), _cell("1")]),
+        ParsedRow([_cell("1"), _cell("ОБОРУДОВАНИЕ", True), _cell(""), _cell(""), _cell(""), _cell(""), _cell("")]),
+        ParsedRow([_cell("1"), _cell("КАБЕЛЬ СИЛОВОЙ ВВГНГ-LS 3Х2,5"), _cell("ВВГнг"), _cell(""), _cell(""), _cell("м"), _cell("100")]),
+        ParsedRow([_cell("2"), _cell("ТРУБА ПНД ГОФРИРОВАННАЯ Ф25"), _cell("ПНД"), _cell(""), _cell(""), _cell("м"), _cell("50")]),
+        ParsedRow([_cell("1а"), _cell("АВТОМАТИЧЕСКИЙ ВЫКЛЮЧАТЕЛЬ 16А"), _cell("ВА47"), _cell(""), _cell(""), _cell("шт"), _cell("4")]),
+        ParsedRow([_cell("А1"), _cell("КОРОБКА РАСПРЕДЕЛИТЕЛЬНАЯ IP65"), _cell("КР-1"), _cell(""), _cell(""), _cell("шт"), _cell("2")]),
+    ]
+    roles = {"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6}
+    mats, _ = parse_materials_table(rows, page_num=1, col_roles=roles, header_rows=1)
+    assert [m["pos"] for m in mats] == ["1", "2", "1а", "А1"]
+    assert [m["qty"] for m in mats] == [100, 50, 4, 2]
+
+
+def test_detect_tables_bridges_merged_section_headings():
+    """GAP-002: single merged section-heading rows (outer borders intact) stay in 1 table; blank gaps still split."""
+    import numpy as np
+
+    img = np.full((1400, 1200, 3), 255, dtype=np.uint8)
+    xs = [100, 200, 700, 880, 1000, 1100]
+    n_rows = 14
+    ys = [100 + r * 65 for r in range(n_rows + 1)]
+    merged_rows = {1, 5, 10}  # 3 full-width section-heading rows (no internal verticals)
+
+    # All horizontal lines
+    for y in ys:
+        img[y:y + 3, xs[0]:xs[-1] + 3] = 0
+    # Outer vertical borders span entire table
+    for x in (xs[0], xs[-1]):
+        img[ys[0]:ys[-1] + 3, x:x + 3] = 0
+    # Inner vertical borders drawn on non-merged rows only
+    for r in range(n_rows):
+        if r in merged_rows:
+            continue
+        for x in xs[1:-1]:
+            img[ys[r]:ys[r + 1] + 3, x:x + 3] = 0
+
+    tables = detect_tables(img)
+    assert len(tables) == 1, f"Expected 1 intact table bridging merged headings, got {len(tables)}"
+    assert tables[0].n_rows == n_rows
+
+    # Two separate tables separated by a blank gap (NO outer borders in gap) must remain split
+    img2 = np.full((1200, 1200, 3), 255, dtype=np.uint8)
+    for y_start in (100, 420):
+        ty = [y_start + k * 60 for k in range(5)]
+        for y in ty:
+            img2[y:y + 3, xs[0]:xs[-1] + 3] = 0
+        for x in xs:
+            img2[ty[0]:ty[-1] + 3, x:x + 3] = 0
+    split_tables = detect_tables(img2)
+    assert len(split_tables) == 2, f"Expected 2 separate tables across blank gap, got {len(split_tables)}"
+
+
+def test_extended_gost_units_and_footnote_qty():
+    """GAP-003a: extended GOST/SNiP units and trailing '*' footnote quantities."""
+    units = (
+        "га", "бухта", "рулон", "упаковка", "пачка", "коробка",
+        "мешок", "банка", "100п.м", "м.пог.", "п/м", "тыс.м3", "к-кт", "комп",
+    )
+    for u in units:
+        nu = normalize_unit(u)
+        assert is_valid_unit(nu), f"Expected valid unit for {u!r} -> {nu!r}"
+    assert expand_dual_values("п/м", "10") == [("п.м", 10)]
+    assert expand_dual_values("п/м/шт", "10/2") == [("п.м", 10), ("шт", 2)]
+    assert parse_qty("10*") == 10
+    assert parse_qty("2,5*") == 2.5
+    assert parse_qty("4.*") == 4
+
+
+def test_classifier_latin_o_homoglyph_in_poz():
+    """GAP-003a: 6-col spec with Latin 'o' in 'Пoз.' and empty title block classifies as materials."""
+    from smetchik.parsers import map_materials_columns
+
+    hdr = [["Пoз.", "Наименование", "Марка", "Ед. изм.", "Кол.", "Прим."]]
+    cls = classify_table(
+        hdr,
+        "",
+        n_cols=6,
+        col_widths_ratio=[0.08, 0.38, 0.20, 0.10, 0.10, 0.14],
+    )
+    assert cls.kind == "materials"
+    assert map_materials_columns(hdr, n_cols=6)["pos"] == 0

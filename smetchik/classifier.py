@@ -154,7 +154,7 @@ def classify_table(
 
     # Strong header signals for Specification (materials)
     mat_hdr = 0
-    if re.search(r"\bпоз\.?\b|\bn_?з|\bп_?3\b", header_joined):
+    if re.search(r"\bп[оo]з\.?\b|\bn_?з|\bп_?3\b", header_joined):
         mat_hdr += 2
     if re.search(r"марка|\bобознач|опросн|наименован\w*\s+(?:и\s+техническ|оборудован|материал)", header_joined):
         mat_hdr += 3

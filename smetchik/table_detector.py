@@ -186,13 +186,13 @@ def _find_row_cuts_in_region(
     return cleaned
 
 
-def _band_matches_cols(
+def _band_metrics(
     v_mask: np.ndarray, y1: int, y2: int, col_cuts: list[int], tol: int = 12
-) -> tuple[bool, float]:
+) -> tuple[bool, float, int]:
     """Check whether vertical ruling lines in [y1, y2] match canonical ``col_cuts``."""
     bh = y2 - y1
     if bh < 10:
-        return True, 1.0
+        return True, 1.0, 0
     x_min = col_cuts[0]
     x_max = col_cuts[-1]
     band_w = max(1, x_max - x_min)
@@ -218,10 +218,34 @@ def _band_matches_cols(
 
     # Reject if we enter a dense different grid (e.g. GOST title block / штамп)
     if extra_count >= 2:
-        return False, match_ratio
+        return False, match_ratio, extra_count
     if match_ratio < 0.65 and band_w > 200:
-        return False, match_ratio
-    return True, match_ratio
+        return False, match_ratio, extra_count
+    return True, match_ratio, extra_count
+
+
+def _band_matches_cols(
+    v_mask: np.ndarray, y1: int, y2: int, col_cuts: list[int], tol: int = 12
+) -> tuple[bool, float]:
+    """Backwards-compatible wrapper returning ``(ok, match_ratio)``."""
+    ok, match_ratio, _ = _band_metrics(v_mask, y1, y2, col_cuts, tol=tol)
+    return ok, match_ratio
+
+
+def _has_outer_borders(
+    v_mask: np.ndarray, y1: int, y2: int, x_left: int, x_right: int, tol: int = 16
+) -> bool:
+    """Return True when both outer vertical table borders span [y1, y2]."""
+    bh = y2 - y1
+    if bh < 10:
+        return False
+    for cx in (x_left, x_right):
+        xa = max(0, cx - tol)
+        xb = min(v_mask.shape[1], cx + tol + 1)
+        cov = float(np.sum(np.max(v_mask[y1:y2, xa:xb] > 0, axis=1))) / float(bh)
+        if cov < 0.45:
+            return False
+    return True
 
 
 def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
@@ -317,9 +341,22 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
                 break
             if _overlaps_excluded(prev_y1, prev_y2, exclude_y_ranges):
                 break
-            ok, mr = _band_matches_cols(v_mask, prev_y1, prev_y2, cand_col_cuts, tol=16)
+            ok, mr, extra_count = _band_metrics(v_mask, prev_y1, prev_y2, cand_col_cuts, tol=16)
             if ok and mr >= 0.65:
                 start_idx -= 1
+            elif (
+                extra_count == 0
+                and (prev_y2 - prev_y1) <= h * 0.12
+                and _has_outer_borders(v_mask, prev_y1, prev_y2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                and start_idx >= 2
+            ):
+                # Symmetric lookahead: bridge a merged section-heading row sitting directly below the table header
+                py1, py2 = row_lines[start_idx - 2], row_lines[start_idx - 1]
+                p_ok, p_mr = _band_matches_cols(v_mask, py1, py2, cand_col_cuts, tol=16)
+                if 18 <= (py2 - py1) <= h * 0.16 and not _overlaps_excluded(py1, py2, exclude_y_ranges) and p_ok and p_mr >= 0.65:
+                    start_idx -= 1
+                else:
+                    break
             else:
                 break
 
@@ -331,9 +368,26 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
                 break
             if _overlaps_excluded(ry1, ry2, exclude_y_ranges):
                 break
-            ok, mr = _band_matches_cols(v_mask, ry1, ry2, cand_col_cuts, tol=16)
+            ok, _mr, extra_count = _band_metrics(v_mask, ry1, ry2, cand_col_cuts, tol=16)
             if not ok:
-                break
+                # Bridge a single full-width merged section-heading row (outer borders intact,
+                # no extra grid verticals, compact height, next row resumes canonical columns).
+                bridged = False
+                if (
+                    extra_count == 0
+                    and (ry2 - ry1) <= h * 0.12
+                    and _has_outer_borders(v_mask, ry1, ry2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                    and end_idx + 1 < len(row_lines)
+                ):
+                    ny1, ny2 = row_lines[end_idx], row_lines[end_idx + 1]
+                    if (
+                        (ny2 - ny1) <= h * 0.45
+                        and not _overlaps_excluded(ny1, ny2, exclude_y_ranges)
+                        and _band_matches_cols(v_mask, ny1, ny2, cand_col_cuts, tol=16)[0]
+                    ):
+                        bridged = True
+                if not bridged:
+                    break
             end_idx += 1
 
         final_rows = row_lines[start_idx:end_idx]
