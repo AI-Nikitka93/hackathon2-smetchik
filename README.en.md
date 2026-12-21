@@ -69,6 +69,12 @@ Optional:
 
 ## Usage
 
+### 1-Click Launch (Windows, no terminal required)
+
+Double-click **`run_smetchik.bat`** in the project root to pick a PDF via the standard Windows file dialog (auto-creates `.venv`, installs dependencies, and downloads models on first run). The resulting `<name>_answer.json` is saved next to the PDF and highlighted in Explorer.
+
+### Command Line
+
 One command — PDF in, `answer.json` out (always invoke the Python binary inside `.venv`):
 
 ```bash
