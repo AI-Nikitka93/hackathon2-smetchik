@@ -1,0 +1,2597 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Сметчик — Офлайн-разбор рабочей документации</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none'%3E%3Crect x='1' y='1' width='16' height='16' rx='2.5' stroke='%23115A8C' stroke-width='1.8'/%3E%3Cline x1='1' y1='6' x2='17' y2='6' stroke='%23115A8C' stroke-width='1.4'/%3E%3Cline x1='6.5' y1='6' x2='6.5' y2='17' stroke='%23115A8C' stroke-width='1.4'/%3E%3Cline x1='12' y1='6' x2='12' y2='17' stroke='%23115A8C' stroke-width='1.4'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg-app: hsl(214, 16%, 94%);
+    --bg-panel: hsl(214, 20%, 98%);
+    --bg-elev: hsl(0, 0%, 100%);
+    --bg-pop: hsl(214, 22%, 99%);
+    --bg-canvas: hsl(214, 15%, 88%);
+    --canvas-dot: hsla(216, 24%, 15%, 0.14);
+    --row-hover: hsl(214, 28%, 96%);
+    --ink-1: hsl(216, 24%, 13%);
+    --ink-2: hsl(215, 16%, 34%);
+    --ink-3: hsl(215, 14%, 42%);
+    --line: hsl(214, 16%, 84%);
+    --line-strong: hsl(214, 15%, 69%);
+    --accent: hsl(206, 78%, 31%);
+    --accent-btn: hsl(206, 78%, 31%);
+    --accent-btn-hover: hsl(206, 80%, 25%);
+    --accent-on: #FFFFFF;
+    --accent-tint: hsl(206, 65%, 93%);
+    --ok: hsl(154, 65%, 26%);
+    --ok-tint: hsl(152, 48%, 92%);
+    --warn: hsl(33, 88%, 31%);
+    --warn-tint: hsl(36, 82%, 93%);
+    --err: hsl(3, 68%, 42%);
+    --err-tint: hsl(3, 72%, 94%);
+    --hud-bg: hsla(216, 24%, 13%, 0.88);
+    --hud-ink: hsl(214, 24%, 96%);
+    --thumb-num-bg: hsla(214, 22%, 99%, 0.92);
+    --drag-scrim: hsla(206, 78%, 31%, 0.12);
+    --shadow-pop: 0 2px 6px hsla(216, 30%, 12%, 0.08), 0 12px 28px hsla(216, 30%, 12%, 0.14);
+
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-6: 24px;
+    --sp-8: 32px;
+    --sp-12: 48px;
+    --r-sm: 4px;
+    --r-md: 6px;
+    --r-lg: 10px;
+
+    --split: 45%;
+    --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html[data-theme="dark"] {
+    --bg-app: hsl(218, 22%, 11%);
+    --bg-panel: hsl(217, 20%, 14%);
+    --bg-elev: hsl(217, 20%, 17%);
+    --bg-pop: hsl(217, 20%, 20%);
+    --bg-canvas: hsl(218, 24%, 9%);
+    --canvas-dot: hsla(214, 24%, 90%, 0.10);
+    --row-hover: hsl(217, 20%, 21%);
+    --ink-1: hsl(214, 24%, 93%);
+    --ink-2: hsl(214, 16%, 76%);
+    --ink-3: hsl(214, 14%, 64%);
+    --line: hsl(216, 16%, 25%);
+    --line-strong: hsl(215, 16%, 38%);
+    --accent: hsl(202, 82%, 58%);
+    --accent-btn: hsl(206, 78%, 35%);
+    --accent-btn-hover: hsl(206, 78%, 41%);
+    --accent-on: #FFFFFF;
+    --accent-tint: hsla(202, 75%, 52%, 0.16);
+    --ok: hsl(152, 56%, 54%);
+    --ok-tint: hsla(152, 56%, 45%, 0.16);
+    --warn: hsl(36, 92%, 62%);
+    --warn-tint: hsla(36, 85%, 50%, 0.16);
+    --err: hsl(4, 82%, 66%);
+    --err-tint: hsla(4, 75%, 55%, 0.16);
+    --hud-bg: hsla(218, 26%, 7%, 0.90);
+    --hud-ink: hsl(214, 24%, 94%);
+    --thumb-num-bg: hsla(217, 20%, 14%, 0.90);
+    --drag-scrim: hsla(202, 82%, 58%, 0.14);
+    --shadow-pop: 0 4px 12px hsla(220, 40%, 4%, 0.38), 0 14px 32px hsla(220, 40%, 4%, 0.48);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    width: 100%;
+    overflow-x: hidden;
+    background: var(--bg-app);
+    color: var(--ink-1);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  img, svg { max-width: 100%; }
+
+  button, input, select {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--ink-1);
+  }
+
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .topbar {
+    min-height: 48px;
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--line);
+    position: relative;
+    z-index: 20;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--ink-1);
+    white-space: nowrap;
+  }
+  .brand svg {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .offline-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: 2px var(--sp-2);
+    border-radius: 999px;
+    background: var(--ok-tint);
+    color: var(--ok);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .offline-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .top-sep {
+    width: 1px;
+    height: 22px;
+    background: var(--line);
+    margin: 0 2px;
+    display: none;
+  }
+  .doc-badge {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--ink-2);
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-sm);
+    background: var(--bg-app);
+  }
+  .top-spacer { flex: 1; min-width: var(--sp-2); }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 var(--sp-3);
+    border-radius: var(--r-md);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-elev);
+    color: var(--ink-1);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 140ms var(--ease), border-color 140ms var(--ease), transform 120ms var(--ease);
+  }
+  .btn:hover:not(:disabled) { background: var(--row-hover); border-color: var(--ink-2); }
+  .btn:active:not(:disabled) { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--accent-btn);
+    border-color: var(--accent-btn);
+    color: var(--accent-on);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-btn-hover);
+    border-color: var(--accent-btn-hover);
+  }
+  .btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--ink-2);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--bg-app);
+    border-color: transparent;
+    color: var(--ink-1);
+  }
+  .btn-danger-ghost { color: var(--ink-2); }
+  .btn-danger-ghost:hover:not(:disabled) {
+    background: var(--err-tint);
+    border-color: transparent;
+    color: var(--err);
+  }
+  .btn-sm { height: 28px; padding: 0 var(--sp-2); font-size: 12px; }
+  .btn-lg { min-height: 44px; padding: 0 var(--sp-6); font-size: 13.5px; font-weight: 600; }
+  .btn.active {
+    background: var(--accent-tint);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .btn.warn-active {
+    background: var(--warn-tint);
+    border-color: var(--warn);
+    color: var(--warn);
+  }
+
+  .theme-icon { width: 14px; height: 14px; flex-shrink: 0; }
+
+  .pipeline-strip {
+    min-height: 36px;
+    display: none;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-1) var(--sp-3);
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--line);
+    position: relative;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .pipeline-strip.visible { display: flex; }
+  .progress-line {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+    width: 0%;
+    transition: width 220ms var(--ease);
+  }
+  .p-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 var(--sp-2);
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-elev);
+    color: var(--ink-1);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 140ms var(--ease), background 140ms var(--ease);
+  }
+  .p-chip:hover { border-color: var(--line-strong); }
+  .p-chip.selected { border-color: var(--accent); background: var(--accent-tint); }
+  .p-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
+  .p-chip.kind-materials .dot { background: var(--ok); }
+  .p-chip.kind-works .dot { background: var(--accent); }
+  .p-chip.kind-ignore .dot { background: var(--err); }
+  .p-chip.kind-no_table .dot { background: var(--ink-3); }
+  .p-chip.pending { opacity: 0.6; }
+  .p-meta {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    font-size: 11.5px;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .p-status-err { color: var(--err); font-weight: 600; }
+
+  .menu-wrap { position: relative; display: inline-flex; }
+  .menu-pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + var(--sp-1));
+    min-width: 224px;
+    background: var(--bg-pop);
+    border: 0;
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-pop);
+    padding: var(--sp-1);
+    display: none;
+    z-index: 40;
+  }
+  .menu-pop.open { display: block; }
+  .menu-item {
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--ink-1);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--sp-3);
+  }
+  .menu-item:hover:not(:disabled) { background: var(--row-hover); }
+  .menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+  .menu-sub { font-size: 11px; color: var(--ink-3); }
+
+  .welcome-wrap {
+    min-height: calc(100vh - 48px);
+    height: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-6) var(--sp-4);
+    background: radial-gradient(ellipse 68% 54% at 18% 12%, var(--accent-tint), transparent 62%), var(--bg-app);
+  }
+  .welcome-wrap.hidden { display: none; }
+
+  .welcome-grid {
+    width: 100%;
+    max-width: 980px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--sp-8);
+    align-items: center;
+  }
+
+  .drop-card {
+    background: var(--bg-panel);
+    border: 1.5px dashed var(--line-strong);
+    border-radius: var(--r-lg);
+    padding: var(--sp-8) var(--sp-6);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    gap: var(--sp-4);
+    transition: border-color 160ms var(--ease), background 160ms var(--ease);
+  }
+  .drop-card.dragover {
+    border-color: var(--accent);
+    background: var(--accent-tint);
+  }
+  .drop-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--r-md);
+    background: var(--accent-tint);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .drop-title {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.18;
+    letter-spacing: -0.025em;
+    color: var(--ink-1);
+    max-width: 24ch;
+    text-wrap: balance;
+  }
+  .drop-desc {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    max-width: 46ch;
+  }
+  .drop-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+    margin-top: var(--sp-1);
+  }
+  .drop-hint {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .spec-col {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+  .spec-heading {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    letter-spacing: 0.01em;
+  }
+  .spec-flow {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .spec-flow li {
+    display: grid;
+    grid-template-columns: 32px 1fr;
+    gap: var(--sp-3);
+    padding: var(--sp-3) 0;
+    border-bottom: 1px solid var(--line);
+    align-items: start;
+  }
+  .spec-flow li:first-child { border-top: 1px solid var(--line); }
+  .spec-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    padding-top: 2px;
+  }
+  .spec-item-title {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-1);
+    margin-bottom: 2px;
+  }
+  .spec-item-desc {
+    display: block;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--ink-2);
+  }
+  .spec-facts {
+    margin: var(--sp-2) 0 0 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--sp-2) var(--sp-4);
+    font-size: 12px;
+  }
+  .spec-facts dt { color: var(--ink-3); font-weight: 500; }
+  .spec-facts dd { margin: 0; color: var(--ink-1); font-weight: 500; }
+
+  .workbench {
+    display: none;
+    background: var(--bg-app);
+  }
+  .workbench.visible {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100vh - 84px);
+    height: auto;
+  }
+
+  .sash {
+    display: none;
+    background: var(--line);
+    cursor: col-resize;
+    position: relative;
+    transition: background 140ms var(--ease);
+  }
+  .sash:hover, .sash.dragging { background: var(--accent); }
+
+  .scan-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 38vh;
+    min-height: 240px;
+    background: var(--bg-panel);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .scan-toolbar {
+    min-height: 40px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .zoom-val {
+    min-width: 44px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .scan-kind-badge {
+    margin-left: auto;
+    padding: 2px var(--sp-2);
+    border-radius: var(--r-sm);
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--bg-app);
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .scan-kind-badge.materials { background: var(--ok-tint); color: var(--ok); }
+  .scan-kind-badge.works { background: var(--accent-tint); color: var(--accent); }
+  .scan-kind-badge.ignore { background: var(--err-tint); color: var(--err); }
+
+  .scan-viewport {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
+    background-size: 20px 20px;
+    cursor: grab;
+    user-select: none;
+  }
+  .scan-viewport.panning { cursor: grabbing; }
+  .scan-viewport.flash { box-shadow: inset 0 0 0 2px var(--accent); }
+  .scan-img {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+    background: #FFFFFF;
+    border: 1px solid var(--line-strong);
+    max-width: none;
+    pointer-events: none;
+  }
+  .scan-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    padding: var(--sp-6);
+    text-align: center;
+    color: var(--ink-2);
+  }
+  .scan-hud {
+    position: absolute;
+    left: var(--sp-3);
+    bottom: var(--sp-3);
+    padding: var(--sp-1) var(--sp-2);
+    border-radius: var(--r-sm);
+    background: var(--hud-bg);
+    color: var(--hud-ink);
+    font-size: 11px;
+    pointer-events: none;
+    max-width: calc(100% - 24px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .filmstrip {
+    height: 72px;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--bg-panel);
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .thumb {
+    flex: 0 0 auto;
+    width: 66px;
+    height: 52px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-elev);
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color 140ms var(--ease);
+  }
+  .thumb:hover { border-color: var(--line-strong); }
+  .thumb.active { border: 2px solid var(--accent); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb-label { font-size: 11px; color: var(--ink-3); font-family: var(--font-mono); }
+  .thumb-tag {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    padding: 0 4px;
+    border-radius: 2px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #FFFFFF;
+    background: var(--ink-3);
+  }
+  .thumb-tag.materials { background: var(--ok); }
+  .thumb-tag.works { background: var(--accent-btn); }
+  .thumb-tag.ignore { background: var(--err); }
+  .thumb-num {
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    padding: 0 3px;
+    border-radius: 2px;
+    font-size: 9.5px;
+    font-family: var(--font-mono);
+    background: var(--thumb-num-bg);
+    color: var(--ink-1);
+  }
+
+  .grid-pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 360px;
+    background: var(--bg-panel);
+  }
+  .tabs-bar {
+    height: 40px;
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    padding: 0 var(--sp-3);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel);
+    overflow-x: auto;
+  }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 var(--sp-3);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 140ms var(--ease), border-color 140ms var(--ease);
+  }
+  .tab:hover { color: var(--ink-1); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab-count {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: var(--r-sm);
+    background: var(--bg-app);
+    color: var(--ink-2);
+  }
+  .tab.active .tab-count { background: var(--accent-tint); color: var(--accent); }
+
+  .filter-bar {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-panel);
+    flex-wrap: wrap;
+  }
+  .search-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    max-width: 100%;
+    flex: 0 1 auto;
+  }
+  .search-input {
+    width: 100%;
+    min-width: 200px;
+    max-width: 280px;
+    height: 28px;
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg-elev);
+    color: var(--ink-1);
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .select-sm {
+    height: 28px;
+    padding: 0 var(--sp-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg-elev);
+    color: var(--ink-1);
+    outline: none;
+  }
+  .filter-spacer { flex: 1; }
+
+  .table-scroll {
+    flex: 1;
+    overflow: auto;
+    background: var(--bg-elev);
+    position: relative;
+  }
+  table.grid {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 12.5px;
+  }
+  table.grid thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-panel);
+    color: var(--ink-2);
+    font-weight: 600;
+    font-size: 11.5px;
+    text-align: left;
+    padding: var(--sp-2);
+    border-bottom: 1px solid var(--line-strong);
+    border-right: 1px solid var(--line);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  table.grid thead th.num { text-align: right; }
+  table.grid thead th.ctr { text-align: center; }
+
+  table.grid tbody tr {
+    height: 32px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    transition: background 100ms var(--ease);
+  }
+  table.grid tbody tr:hover { background: var(--row-hover); }
+  table.grid tbody tr.selected {
+    background: var(--accent-tint);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  table.grid tbody tr.verified td { color: var(--ink-2); }
+  table.grid tbody td {
+    padding: var(--sp-1) var(--sp-2);
+    border-right: 1px solid var(--line);
+    vertical-align: middle;
+    position: relative;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  table.grid tbody td.wrap { white-space: normal; word-break: break-word; }
+  table.grid tbody td.num {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  table.grid tbody td.ctr { text-align: center; }
+  table.grid th.col-check,
+  table.grid td.col-check,
+  table.grid th.col-anom,
+  table.grid td.col-anom {
+    padding: var(--sp-1) 0;
+    text-overflow: clip;
+  }
+  table.grid tbody td.muted { color: var(--ink-3); }
+  table.grid tbody td.anom-cell {
+    text-decoration: underline dotted var(--err);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 2px;
+  }
+  table.grid tbody td.edited::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 0 7px 7px 0;
+    border-color: transparent var(--warn) transparent transparent;
+  }
+  .cell-edit-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    padding: 2px var(--sp-2);
+    font: inherit;
+    background: var(--bg-elev);
+    color: var(--ink-1);
+    z-index: 6;
+  }
+  .cell-edit-input.invalid {
+    outline: 2px solid var(--err);
+    background: var(--err-tint);
+  }
+  .check-btn {
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-elev);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: transparent;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .check-btn.checked {
+    background: var(--ok);
+    border-color: var(--ok);
+    color: #FFFFFF;
+  }
+  .anom-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--r-sm);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    background: var(--warn-tint);
+    color: var(--warn);
+  }
+  .anom-badge.err {
+    background: var(--err-tint);
+    color: var(--err);
+  }
+  .tag-inline {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: var(--r-sm);
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--warn-tint);
+    color: var(--warn);
+  }
+  .empty-row {
+    padding: var(--sp-8) var(--sp-4);
+    text-align: center;
+    color: var(--ink-2);
+  }
+
+  .grid-footer {
+    min-height: 36px;
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2) var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--bg-panel);
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .footer-hint { color: var(--ink-3); font-size: 11.5px; }
+  .footer-total {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+    font-weight: 600;
+    color: var(--ink-1);
+    font-size: 12.5px;
+  }
+
+  .drag-overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--drag-scrim);
+    border: 3px dashed var(--accent);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 90;
+    pointer-events: none;
+  }
+  .drag-overlay.visible { display: flex; }
+  .drag-overlay-box {
+    background: var(--bg-pop);
+    border: 0;
+    padding: var(--sp-6) var(--sp-8);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-pop);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .toast {
+    position: fixed;
+    right: var(--sp-4);
+    bottom: var(--sp-12);
+    background: var(--bg-pop);
+    border: 0;
+    color: var(--ink-1);
+    padding: var(--sp-2) var(--sp-4);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-pop);
+    font-size: 12.5px;
+    z-index: 100;
+    display: none;
+    max-width: min(400px, calc(100vw - 32px));
+  }
+  .toast.visible { display: block; }
+  .toast.err { color: var(--err); font-weight: 500; }
+
+  .print-header, .print-footer { display: none; }
+
+  @media (min-width: 900px) {
+    .welcome-grid {
+      grid-template-columns: minmax(0, 1.38fr) minmax(260px, 1fr);
+      gap: var(--sp-8);
+    }
+    .drop-card { padding: var(--sp-12) var(--sp-8); }
+    .spec-col {
+      border-left: 1px solid var(--line);
+      padding-left: var(--sp-8);
+    }
+  }
+
+  @media (min-width: 960px) {
+    html, body { height: 100%; overflow: hidden; }
+    .topbar { height: 48px; flex-wrap: nowrap; padding: 0 var(--sp-3); }
+    .top-sep { display: inline-block; }
+    .welcome-wrap {
+      height: calc(100vh - 48px);
+      padding: var(--sp-8);
+      overflow-y: auto;
+    }
+    .workbench.visible {
+      display: grid;
+      height: calc(100vh - 84px);
+      grid-template-columns: minmax(340px, var(--split)) 5px 1fr;
+    }
+    .scan-pane {
+      height: auto;
+      min-height: 0;
+      border-right: 1px solid var(--line);
+      border-bottom: 0;
+    }
+    .sash { display: block; }
+    .grid-pane { min-height: 0; }
+    .search-input { width: 260px; min-width: 260px; }
+    .grid-footer { height: 36px; flex-wrap: nowrap; padding: 0 var(--sp-3); }
+  }
+
+  @media print {
+    @page { size: A4 landscape; margin: 10mm; }
+    html, html[data-theme="dark"], body {
+      height: auto;
+      overflow: visible;
+      background: #FFFFFF !important;
+      color: #111827 !important;
+    }
+    .topbar, .pipeline-strip, .scan-pane, .sash, .tabs-bar, .filter-bar, .grid-footer, .welcome-wrap, .drag-overlay, .toast, .col-check, .col-anom {
+      display: none !important;
+    }
+    .workbench { display: block !important; height: auto !important; }
+    .grid-pane { display: block !important; background: #FFFFFF !important; }
+    .table-scroll { overflow: visible !important; background: #FFFFFF !important; }
+    .print-header {
+      display: block !important;
+      margin-bottom: 10px;
+      padding-bottom: 6px;
+      border-bottom: 1.5px solid #111827;
+      font-size: 10pt;
+      color: #111827 !important;
+    }
+    .print-header h2 { margin: 0 0 2px 0; font-size: 13pt; }
+    .print-footer {
+      display: flex !important;
+      justify-content: space-between;
+      margin-top: 18px;
+      padding-top: 8px;
+      border-top: 1px solid #374151;
+      font-size: 9pt;
+      color: #111827 !important;
+    }
+    table.grid { font-size: 8.5pt; table-layout: auto; }
+    table.grid thead { display: table-header-group; }
+    table.grid tr { break-inside: avoid; }
+    table.grid thead th {
+      position: static;
+      background: #E5E7EB !important;
+      color: #111827 !important;
+      border: 1px solid #374151 !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    table.grid tbody td {
+      border: 1px solid #6B7280 !important;
+      color: #111827 !important;
+      white-space: normal !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="16" height="16" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+      <line x1="1" y1="6" x2="17" y2="6" stroke="currentColor" stroke-width="1.3"/>
+      <line x1="6.5" y1="6" x2="6.5" y2="17" stroke="currentColor" stroke-width="1.3"/>
+      <line x1="12" y1="6" x2="12" y2="17" stroke="currentColor" stroke-width="1.3"/>
+      <line x1="1" y1="11.5" x2="17" y2="11.5" stroke="currentColor" stroke-width="1.1"/>
+    </svg>
+    <span>Сметчик</span>
+  </div>
+  <span class="offline-pill" aria-label="Режим работы: офлайн, без передачи данных в сеть" title="Работает локально без интернета и облачных сервисов">
+    <span class="offline-dot" aria-hidden="true"></span>Офлайн
+  </span>
+  <span class="top-sep" aria-hidden="true"></span>
+  <button class="btn btn-primary btn-sm" id="btnPickPdf" type="button">Открыть PDF</button>
+  <span class="doc-badge" id="docBadge" style="display:none"></span>
+  <input type="file" id="filePdfInput" accept=".pdf,application/pdf" hidden />
+  <input type="file" id="filePriceInput" accept=".csv,.txt" hidden />
+
+  <div class="top-spacer"></div>
+
+  <button class="btn btn-ghost btn-sm" id="btnUndo" type="button" disabled title="Отменить правку (Ctrl+Z)" aria-label="Отменить правку">↶ Отменить</button>
+  <button class="btn btn-ghost btn-sm" id="btnRedo" type="button" disabled title="Повторить правку (Ctrl+Y)" aria-label="Повторить правку">↷ Повторить</button>
+  <button class="btn btn-sm" id="btnTheme" type="button" aria-pressed="false" title="Переключить светлую и тёмную тему">
+    <svg class="theme-icon" id="themeIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true"></svg>
+    <span id="themeLabel">Тёмная</span>
+  </button>
+
+  <span class="top-sep" aria-hidden="true"></span>
+
+  <button class="btn btn-sm" id="btnExportXlsx" type="button" disabled title="Excel (4 листа с формулами и сводной)">Скачать Excel</button>
+  <button class="btn btn-sm" id="btnPrint" type="button" disabled title="Печатная ведомость СПДС/ГОСТ">Печать</button>
+  <div class="menu-wrap">
+    <button class="btn btn-sm" id="btnMoreExport" type="button" disabled aria-haspopup="menu" aria-expanded="false">Ещё ▾</button>
+    <div class="menu-pop" id="exportMenu" role="menu">
+      <button class="menu-item" id="btnExportCsvMat" type="button" role="menuitem"><span>CSV для 1С</span><span class="menu-sub">материалы</span></button>
+      <button class="menu-item" id="btnExportCsvWrk" type="button" role="menuitem"><span>CSV для сметы</span><span class="menu-sub">ВОР</span></button>
+      <button class="menu-item" id="btnExportJson" type="button" role="menuitem"><span>Исходный JSON</span><span class="menu-sub">answer.json</span></button>
+    </div>
+  </div>
+  <span class="top-sep" aria-hidden="true"></span>
+  <button class="btn btn-ghost btn-danger-ghost btn-sm" id="btnShutdown" type="button" title="Остановить программу">Закрыть</button>
+</header>
+
+<div class="pipeline-strip" id="pipelineStrip">
+  <div id="pipelineChips" style="display:flex;align-items:center;gap:6px;"></div>
+  <div class="p-meta">
+    <span id="pipelineStatusText">Готово</span>
+    <span class="mono" id="pipelineTimer">0.0s</span>
+  </div>
+  <div class="progress-line" id="progressLine"></div>
+</div>
+
+<main class="welcome-wrap" id="welcomeWrap">
+  <div class="welcome-grid">
+    <section class="drop-card" id="welcomeDropCard" aria-labelledby="welcomeTitle">
+      <div class="drop-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M14 3v5h5M12 17v-6m0 0-2.5 2.5M12 11l2.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h1 class="drop-title" id="welcomeTitle">Загрузите PDF с рабочей документацией</h1>
+      <p class="drop-desc">
+        Программа найдёт спецификации и ведомости объёмов работ на вашем компьютере — без интернета и облачных сервисов.
+      </p>
+      <div class="drop-actions">
+        <button class="btn btn-primary btn-lg" id="btnWelcomePick" type="button">Выбрать PDF-файл</button>
+      </div>
+      <span class="drop-hint">или перетащите файл .pdf в это окно · до 100 МБ</span>
+    </section>
+
+    <aside class="spec-col" aria-label="Порядок работы">
+      <h2 class="spec-heading">Порядок работы</h2>
+      <ol class="spec-flow">
+        <li>
+          <span class="spec-num">01</span>
+          <div>
+            <span class="spec-item-title">Поиск таблиц ГОСТ</span>
+            <span class="spec-item-desc">Автоматическое выравнивание сканов и разделение спецификаций и ВОР.</span>
+          </div>
+        </li>
+        <li>
+          <span class="spec-num">02</span>
+          <div>
+            <span class="spec-item-title">Сверка со сканом</span>
+            <span class="spec-item-desc">Чертёж слева, таблица справа; двойной клик правит ячейку с историей изменений.</span>
+          </div>
+        </li>
+        <li>
+          <span class="spec-num">03</span>
+          <div>
+            <span class="spec-item-title">Выгрузка в работу</span>
+            <span class="spec-item-desc">Книга Excel с формулами, CSV для 1С и сметных систем, печать СПДС.</span>
+          </div>
+        </li>
+      </ol>
+      <dl class="spec-facts">
+        <dt>Среда</dt>
+        <dd>100% офлайн, файлы не покидают ПК</dd>
+        <dt>Форматы</dt>
+        <dd>XLSX · CSV · JSON · Печать</dd>
+      </dl>
+    </aside>
+  </div>
+</main>
+
+<!-- Split Workbench -->
+<main class="workbench" id="workbench">
+  <!-- Left Scan Pane -->
+  <section class="scan-pane">
+    <div class="scan-toolbar">
+      <button class="btn btn-sm" id="btnZoomOut" title="Уменьшить">−</button>
+      <span class="zoom-val mono" id="zoomVal">100%</span>
+      <button class="btn btn-sm" id="btnZoomIn" title="Увеличить">+</button>
+      <button class="btn btn-sm" id="btnZoomFit">По ширине</button>
+      <button class="btn btn-sm" id="btnZoomReset">1:1</button>
+      <span class="scan-kind-badge" id="scanKindBadge">Лист —</span>
+    </div>
+    <div class="scan-viewport" id="scanViewport">
+      <img class="scan-img" id="scanImg" alt="" style="display:none" />
+      <div class="scan-empty" id="scanEmpty">
+        <strong>Нет обнаруженной таблицы на этом листе</strong>
+        <span>Выберите страницу с меткой М (материалы) или Р (работы) на ленте ниже.</span>
+      </div>
+      <div class="scan-hud mono" id="scanHud" style="display:none"></div>
+    </div>
+    <div class="filmstrip" id="filmstrip"></div>
+  </section>
+
+  <div class="sash" id="sash" title="Потяните для изменения ширины панелей"></div>
+
+  <!-- Right Spreadsheet Pane -->
+  <section class="grid-pane">
+    <div class="print-header" id="printHeader">
+      <h2 id="printTitle">Ведомость</h2>
+      <div id="printMeta"></div>
+    </div>
+
+    <div class="tabs-bar" role="tablist">
+      <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="materials">Материалы <span class="tab-count" id="cntMaterials">0</span></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="works">Работы <span class="tab-count" id="cntWorks">0</span></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="summary">Сводная <span class="tab-count" id="cntSummary">0</span></button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="audit">Правки <span class="tab-count" id="cntAudit">0</span></button>
+    </div>
+
+    <div class="filter-bar" id="filterBar">
+      <div class="search-group" id="searchGroup">
+        <input class="search-input" type="search" id="searchInput" placeholder="Наименование, марка или ед." aria-label="Поиск по таблице" />
+        <button class="btn btn-sm" id="btnSearchGo" type="button">Поиск</button>
+      </div>
+      <select class="select-sm" id="pageFilter" title="Фильтр по листу" aria-label="Фильтр по листу"><option value="">Все листы</option></select>
+      <select class="select-sm" id="unitFilter" title="Фильтр по единице" aria-label="Фильтр по единице"><option value="">Все ед.</option></select>
+      <button class="btn btn-sm" id="btnAnomFilter" type="button" aria-pressed="false">▲ Проверить <span class="mono" id="cntAnom">0</span></button>
+      <div class="filter-spacer"></div>
+      <button class="btn btn-sm" id="btnCostToggle" type="button" aria-pressed="false">Расчёт цены</button>
+      <select class="select-sm" id="currencySel" aria-label="Валюта расчёта" style="display:none">
+        <option value="BYN">BYN</option>
+        <option value="RUB">RUB</option>
+      </select>
+      <button class="btn btn-sm" id="btnLoadPrice" type="button" style="display:none" title="Локальный CSV прайс: марка;цена">Прайс CSV</button>
+    </div>
+
+    <div class="table-scroll" id="tableScroll">
+      <table class="grid" id="gridTable">
+        <thead id="gridHead"></thead>
+        <tbody id="gridBody"></tbody>
+      </table>
+    </div>
+
+    <div class="print-footer">
+      <span>Сметчик Studio (100% офлайн OCR)</span>
+      <span>Проверил ПТО: _______________</span>
+      <span>Дата: ___________</span>
+      <span>Подпись: ___________</span>
+    </div>
+
+    <footer class="grid-footer">
+      <span id="footerStats">Проверено 0 / 0 · Правок 0</span>
+      <span class="footer-hint">Клик — открыть лист · 2× клик — исправить · Пробел — проверено</span>
+      <span class="footer-total" id="footerTotal"></span>
+    </footer>
+  </section>
+</main>
+
+<div class="drag-overlay" id="dragOverlay">
+  <div class="drag-overlay-box">Отпустите PDF-файл для локального разбора</div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const TOKEN = window.__STUDIO_TOKEN__ || "";
+  if (location.search.includes("token=")) {
+    history.replaceState(null, "", location.pathname);
+  }
+
+  const PREFS_KEY = "smetchik_studio_prefs_v1";
+
+  const VALID_UNITS = new Set([
+    "шт", "м", "м2", "м3", "км", "кг", "т", "г", "л", "га",
+    "п.м", "м.п", "пог.м", "компл", "участок", "стр.дл", "уч",
+    "пар", "ед", "уп", "упак", "пач", "кор", "бухт", "бухта",
+    "рул", "рулон", "мешок", "банка", "лист", "изд",
+    "100шт", "1000шт", "100п.м", "тыс.шт", "тыс.м3", "маш.-ч", "чел.-ч",
+    "км.каб", "км.тр", "км.ленты"
+  ]);
+
+  const SUN_SVG = '<circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
+  const MOON_SVG = '<path d="M13.2 9.8A5.6 5.6 0 0 1 6.2 2.8a5.6 5.6 0 1 0 7 7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>';
+
+  const state = {
+    jobId: null,
+    docName: "",
+    totalPages: 0,
+    status: "idle",
+    elapsed: 0,
+    pollTimer: null,
+    tickTimer: null,
+    startedAt: 0,
+    events: [],
+    overlays: [],
+    summary: {},
+    rawAnswerJson: "",
+    materials: [],
+    works: [],
+    auditLog: [],
+    undoStack: [],
+    redoStack: [],
+    tab: "materials",
+    selectedPage: 1,
+    selectedRowKey: null,
+    search: "",
+    pageFilter: "",
+    unitFilter: "",
+    onlyAnomalies: false,
+    showCost: false,
+    currency: "BYN",
+    theme: "light",
+    splitPct: 45,
+    editing: null,
+    zoom: 1,
+    panX: 16,
+    panY: 16,
+    fitMode: true,
+    imgNatW: 0,
+    imgNatH: 0,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    welcomeWrap: $("welcomeWrap"),
+    welcomeDropCard: $("welcomeDropCard"),
+    workbench: $("workbench"),
+    pipelineStrip: $("pipelineStrip"),
+    pipelineChips: $("pipelineChips"),
+    pipelineStatusText: $("pipelineStatusText"),
+    pipelineTimer: $("pipelineTimer"),
+    progressLine: $("progressLine"),
+    docBadge: $("docBadge"),
+    filePdfInput: $("filePdfInput"),
+    filePriceInput: $("filePriceInput"),
+    btnPickPdf: $("btnPickPdf"),
+    btnWelcomePick: $("btnWelcomePick"),
+    btnUndo: $("btnUndo"),
+    btnRedo: $("btnRedo"),
+    btnTheme: $("btnTheme"),
+    themeIcon: $("themeIcon"),
+    themeLabel: $("themeLabel"),
+    btnMoreExport: $("btnMoreExport"),
+    exportMenu: $("exportMenu"),
+    btnExportXlsx: $("btnExportXlsx"),
+    btnExportCsvMat: $("btnExportCsvMat"),
+    btnExportCsvWrk: $("btnExportCsvWrk"),
+    btnExportJson: $("btnExportJson"),
+    btnPrint: $("btnPrint"),
+    btnShutdown: $("btnShutdown"),
+    btnZoomOut: $("btnZoomOut"),
+    btnZoomIn: $("btnZoomIn"),
+    btnZoomFit: $("btnZoomFit"),
+    btnZoomReset: $("btnZoomReset"),
+    zoomVal: $("zoomVal"),
+    scanKindBadge: $("scanKindBadge"),
+    scanViewport: $("scanViewport"),
+    scanImg: $("scanImg"),
+    scanEmpty: $("scanEmpty"),
+    scanHud: $("scanHud"),
+    filmstrip: $("filmstrip"),
+    sash: $("sash"),
+    cntMaterials: $("cntMaterials"),
+    cntWorks: $("cntWorks"),
+    cntSummary: $("cntSummary"),
+    cntAudit: $("cntAudit"),
+    cntAnom: $("cntAnom"),
+    searchGroup: $("searchGroup"),
+    searchInput: $("searchInput"),
+    btnSearchGo: $("btnSearchGo"),
+    pageFilter: $("pageFilter"),
+    unitFilter: $("unitFilter"),
+    btnAnomFilter: $("btnAnomFilter"),
+    btnCostToggle: $("btnCostToggle"),
+    currencySel: $("currencySel"),
+    btnLoadPrice: $("btnLoadPrice"),
+    gridHead: $("gridHead"),
+    gridBody: $("gridBody"),
+    footerStats: $("footerStats"),
+    footerTotal: $("footerTotal"),
+    dragOverlay: $("dragOverlay"),
+    toast: $("toast"),
+    printTitle: $("printTitle"),
+    printMeta: $("printMeta"),
+  };
+
+  function loadPrefs() {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (p.theme === "dark" || p.theme === "light") state.theme = p.theme;
+      if (p.currency === "BYN" || p.currency === "RUB") state.currency = p.currency;
+      if (typeof p.showCost === "boolean") state.showCost = p.showCost;
+      if (typeof p.split === "number" && p.split >= 24 && p.split <= 72) state.splitPct = p.split;
+    } catch (err) {
+      console.warn("prefs load skipped:", err);
+    }
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({
+        theme: state.theme,
+        currency: state.currency,
+        showCost: state.showCost,
+        split: state.splitPct,
+      }));
+    } catch (err) {
+      console.warn("prefs save skipped:", err);
+    }
+  }
+
+  function applyTheme(theme, persist = false) {
+    state.theme = theme === "dark" ? "dark" : "light";
+    if (state.theme === "dark") {
+      document.documentElement.dataset.theme = "dark";
+      el.themeIcon.innerHTML = SUN_SVG;
+      el.themeLabel.textContent = "Светлая";
+      el.btnTheme.setAttribute("aria-pressed", "true");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+      el.themeIcon.innerHTML = MOON_SVG;
+      el.themeLabel.textContent = "Тёмная";
+      el.btnTheme.setAttribute("aria-pressed", "false");
+    }
+    if (persist) savePrefs();
+  }
+
+  function applySavedPrefs() {
+    loadPrefs();
+    applyTheme(state.theme, false);
+    document.documentElement.style.setProperty("--split", `${state.splitPct.toFixed(1)}%`);
+    el.currencySel.value = state.currency;
+    el.btnCostToggle.classList.toggle("active", state.showCost);
+    el.btnCostToggle.setAttribute("aria-pressed", String(state.showCost));
+  }
+
+  function updateUndoButtons() {
+    el.btnUndo.disabled = state.undoStack.length === 0;
+    el.btnRedo.disabled = state.redoStack.length === 0;
+  }
+
+  function pushUndo(action) {
+    state.undoStack.push(action);
+    if (state.undoStack.length > 200) state.undoStack.shift();
+    state.redoStack.length = 0;
+    updateUndoButtons();
+  }
+
+  function applyAction(action, direction) {
+    const isUndo = direction === "undo";
+    if (action.type === "cell") {
+      const r = findRow(action.id, action.section);
+      if (!r) return false;
+      r[action.field] = isUndo ? action.before : action.after;
+      if (action.field !== "price") {
+        if (isUndo) {
+          r.edited = action.prevEdited;
+          if (action.prevEditedField) r.editedFields[action.field] = true;
+          else delete r.editedFields[action.field];
+          state.auditLog = state.auditLog.filter((e) => e !== action.auditEntry);
+        } else {
+          r.edited = true;
+          r.editedFields[action.field] = true;
+          if (!state.auditLog.includes(action.auditEntry)) state.auditLog.unshift(action.auditEntry);
+        }
+      } else if (isUndo) {
+        state.auditLog = state.auditLog.filter((e) => e !== action.auditEntry);
+      } else if (!state.auditLog.includes(action.auditEntry)) {
+        state.auditLog.unshift(action.auditEntry);
+      }
+      return true;
+    }
+    if (action.type === "verify") {
+      const r = findRow(action.id, action.section);
+      if (!r) return false;
+      r.status = isUndo ? action.before : action.after;
+      return true;
+    }
+    if (action.type === "price_batch") {
+      for (const ch of action.changes) {
+        const r = findRow(ch.id, ch.section);
+        if (r) r.price = isUndo ? ch.before : ch.after;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function performUndo() {
+    if (!state.undoStack.length) return;
+    const action = state.undoStack.pop();
+    if (applyAction(action, "undo")) {
+      state.redoStack.push(action);
+      updateUndoButtons();
+      renderGrid();
+      showToast("Изменение отменено");
+    } else {
+      updateUndoButtons();
+    }
+  }
+
+  function performRedo() {
+    if (!state.redoStack.length) return;
+    const action = state.redoStack.pop();
+    if (applyAction(action, "redo")) {
+      state.undoStack.push(action);
+      updateUndoButtons();
+      renderGrid();
+      showToast("Изменение возвращено");
+    } else {
+      updateUndoButtons();
+    }
+  }
+
+  function showToast(msg, isErr = false) {
+    el.toast.textContent = msg;
+    el.toast.classList.toggle("err", isErr);
+    el.toast.classList.add("visible");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.toast.classList.remove("visible"), 3600);
+  }
+
+  function apiFetch(url, opts = {}) {
+    const headers = Object.assign({ "X-Studio-Token": TOKEN }, opts.headers || {});
+    return fetch(url, Object.assign({}, opts, { headers }));
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtQty(v) {
+    if (v === null || v === undefined || v === "" || Number.isNaN(Number(v))) return "";
+    return Number(v).toLocaleString("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 3 });
+  }
+
+  function hasMixedScript(str) {
+    const tokens = String(str || "").split(/[^A-Za-zА-Яа-яЁё0-9\-]+/);
+    for (const tok of tokens) {
+      if (tok.length < 3) continue;
+      const hasCyr = /[\u0400-\u04ff]/.test(tok);
+      const hasLat = /[A-Za-z]/.test(tok);
+      if (hasCyr && hasLat) return true;
+    }
+    return false;
+  }
+
+  function getAnomalies(row, section) {
+    const flags = [];
+    const unit = String(row.unit || "").trim().toLowerCase().replace(/\.$/, "");
+    const qty = Number(row.qty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      flags.push({ level: "err", msg: "Некорректное кол-во", field: "qty" });
+    } else if (unit === "шт" && Math.abs(qty - Math.round(qty)) > 1e-6) {
+      flags.push({ level: "warn", msg: "Дробное кол-во для «шт»", field: "qty" });
+    }
+    if (!VALID_UNITS.has(unit)) {
+      flags.push({ level: "warn", msg: `Нестандартная ед.: ${row.unit || "пусто"}`, field: "unit" });
+    }
+    if (section === "materials" && !String(row.mark || "").trim()) {
+      flags.push({ level: "warn", msg: "Не указана марка / ГОСТ", field: "mark" });
+    }
+    if (hasMixedScript(row.name)) {
+      flags.push({ level: "warn", msg: "Смесь латиницы и кириллицы в названии", field: "name" });
+    }
+    if (/[∠¬¦§¶¤¥£€~^`\\|<>]/.test(String(row.name || ""))) {
+      flags.push({ level: "warn", msg: "Подозрительные символы OCR — сверьте со сканом", field: "name" });
+    }
+    if (/[а-яё][А-ЯЁ]{2,}|[а-яё]{2}[А-ЯЁ][а-яё]/.test(String(row.name || ""))) {
+      flags.push({ level: "warn", msg: "Сбой регистра OCR — проверьте текст", field: "name" });
+    }
+    if (section === "materials") {
+      const mText = String(row.mark || "");
+      if (hasMixedScript(mText)) {
+        flags.push({ level: "warn", msg: "Смесь латиницы и кириллицы в марке", field: "mark" });
+      }
+      if (/[∠¬¦§¶¤¥£€~^`\\|<>]/.test(mText)) {
+        flags.push({ level: "warn", msg: "Подозрительные символы OCR — сверьте со сканом", field: "mark" });
+      }
+      if (/[А-Яа-яЁёA-Za-z]\.\d{2}/.test(mText) || /\S+-\S+.*\s+\S+-\S+/.test(mText)) {
+        flags.push({ level: "warn", msg: "Возможная склейка или искажение марки — сверьте со сканом", field: "mark" });
+      }
+    }
+    return flags;
+  }
+
+  function decorateRows(arr, section) {
+    return (arr || []).map((r, idx) => ({
+      _id: `${section[0]}_${idx}`,
+      _section: section,
+      page: Number(r.page) || 1,
+      pos: section === "materials" ? String(r.pos ?? "") : "",
+      name: String(r.name ?? ""),
+      mark: section === "materials" ? String(r.mark ?? "") : "",
+      unit: String(r.unit ?? ""),
+      qty: Number(r.qty),
+      price: null,
+      status: "auto", // auto | verified
+      edited: false,
+      orig: {
+        name: String(r.name ?? ""),
+        mark: section === "materials" ? String(r.mark ?? "") : "",
+        unit: String(r.unit ?? ""),
+        qty: Number(r.qty),
+      },
+      editedFields: {},
+    }));
+  }
+
+  function aggregateMaterials() {
+    const map = new Map();
+    for (const r of state.materials) {
+      const key = `${r.name.trim().toLowerCase()}|${r.mark.trim().toLowerCase()}|${r.unit.trim().toLowerCase()}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          name: r.name.trim(),
+          mark: r.mark.trim(),
+          unit: r.unit.trim(),
+          qty: 0,
+          priceW: 0,
+          priceQ: 0,
+          pages: new Set(),
+          count: 0,
+        });
+      }
+      const g = map.get(key);
+      const q = Number.isFinite(r.qty) ? r.qty : 0;
+      g.qty += q;
+      g.count += 1;
+      g.pages.add(r.page);
+      if (r.price !== null && Number.isFinite(Number(r.price))) {
+        g.priceW += Number(r.price) * q;
+        g.priceQ += q;
+      }
+    }
+    return Array.from(map.values()).map((g) => ({
+      name: g.name,
+      mark: g.mark,
+      unit: g.unit,
+      qty: Math.round(g.qty * 1e6) / 1e6,
+      price: g.priceQ > 0 ? Math.round((g.priceW / g.priceQ) * 100) / 100 : null,
+      pages: Array.from(g.pages).sort((a, b) => a - b).join(", "),
+      count: g.count,
+    }));
+  }
+
+  function fmtNum(v, decimals = 2) {
+    if (v === null || v === undefined || v === "" || Number.isNaN(Number(v))) return "";
+    return Number(v).toLocaleString("ru-RU", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  }
+
+  // ── Upload ──
+  async function startUpload(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      showToast("Этот файл не PDF — выберите документ с расширением .pdf", true);
+      return;
+    }
+    if (file.size > 100 * 1024 * 1024) {
+      showToast("Файл больше 100 МБ — попробуйте разделить PDF на части", true);
+      return;
+    }
+    resetForJob(file.name);
+    try {
+      const resp = await apiFetch("/api/upload", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/pdf",
+          "X-File-Name": encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        state.status = "error";
+        el.pipelineStatusText.textContent = data.error || "Ошибка загрузки";
+        el.pipelineStatusText.classList.add("p-status-err");
+        showToast(data.error || "Ошибка загрузки PDF", true);
+        return;
+      }
+      state.jobId = data.job_id;
+      state.totalPages = data.total_pages || 0;
+      renderPipeline();
+      startPolling();
+    } catch (err) {
+      showToast(`Сетевая ошибка localhost: ${err.message}`, true);
+    }
+  }
+
+  function resetForJob(name) {
+    clearInterval(state.pollTimer);
+    clearInterval(state.tickTimer);
+    state.jobId = null;
+    state.docName = name;
+    state.totalPages = 0;
+    state.status = "running";
+    state.events = [];
+    state.overlays = [];
+    state.summary = {};
+    state.rawAnswerJson = "";
+    state.materials = [];
+    state.works = [];
+    state.auditLog = [];
+    state.undoStack = [];
+    state.redoStack = [];
+    updateUndoButtons();
+    state.selectedPage = 1;
+    state.selectedRowKey = null;
+    state.editing = null;
+    state.startedAt = performance.now();
+    el.docBadge.textContent = name;
+    el.docBadge.style.display = "inline-block";
+    el.welcomeWrap.classList.add("hidden");
+    el.workbench.classList.add("visible");
+    el.pipelineStrip.classList.add("visible");
+    el.pipelineStatusText.classList.remove("p-status-err");
+    el.pipelineStatusText.textContent = "Инициализация локального OCR...";
+    setExportsEnabled(false);
+    renderPipeline();
+    renderFilmstrip();
+    renderScan();
+    renderGrid();
+    state.tickTimer = setInterval(() => {
+      if (state.status === "running") {
+        const s = (performance.now() - state.startedAt) / 1000;
+        el.pipelineTimer.textContent = `${s.toFixed(1)}s`;
+      }
+    }, 150);
+  }
+
+  function setExportsEnabled(enabled) {
+    for (const b of [el.btnExportXlsx, el.btnExportCsvMat, el.btnExportCsvWrk, el.btnExportJson, el.btnPrint, el.btnMoreExport]) {
+      b.disabled = !enabled;
+    }
+    if (!enabled) {
+      el.exportMenu.classList.remove("open");
+      el.btnMoreExport.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function startPolling() {
+    clearInterval(state.pollTimer);
+    const poll = async () => {
+      if (!state.jobId) return;
+      try {
+        const resp = await apiFetch(`/api/jobs/${encodeURIComponent(state.jobId)}/status`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        state.totalPages = data.total_pages || state.totalPages;
+        state.events = data.events || [];
+        state.overlays = data.overlays || [];
+        state.summary = data.summary || {};
+
+        if (data.status === "done") {
+          clearInterval(state.pollTimer);
+          clearInterval(state.tickTimer);
+          state.status = "done";
+          state.elapsed = data.elapsed_s || ((performance.now() - state.startedAt) / 1000);
+          state.rawAnswerJson = data.raw_answer_json || "";
+          state.materials = decorateRows(data.result?.materials || [], "materials");
+          state.works = decorateRows(data.result?.works || [], "works");
+          el.pipelineTimer.textContent = `${Number(state.elapsed).toFixed(1)}s`;
+          el.pipelineStatusText.textContent = `Готово: ${state.materials.length} мат. · ${state.works.length} раб.`;
+          setExportsEnabled(true);
+          populateFilters();
+          const firstOverlay = state.overlays.find((o) => o.kind === "materials" || o.kind === "works") || state.overlays[0];
+          state.selectedPage = firstOverlay ? firstOverlay.page : 1;
+          renderPipeline();
+          renderFilmstrip();
+          renderScan(true);
+          renderGrid();
+          showToast(`Распознано: ${state.materials.length} материалов, ${state.works.length} работ за ${Number(state.elapsed).toFixed(1)} сек`);
+        } else if (data.status === "error") {
+          clearInterval(state.pollTimer);
+          clearInterval(state.tickTimer);
+          state.status = "error";
+          el.pipelineStatusText.textContent = `Ошибка: ${data.error || "сбой обработки"}`;
+          el.pipelineStatusText.classList.add("p-status-err");
+          showToast(data.error || "Ошибка обработки PDF", true);
+          renderPipeline();
+        } else {
+          const donePages = new Set(state.events.map((e) => e.page)).size;
+          el.pipelineStatusText.textContent = `Распознавание: ${donePages} / ${state.totalPages || "?"} стр.`;
+          renderPipeline();
+          renderFilmstrip();
+          if (state.overlays.length && !el.scanImg.getAttribute("src")) {
+            state.selectedPage = state.overlays[0].page;
+            renderScan(true);
+          }
+        }
+      } catch (_e) {
+        // transient poll error ignored
+      }
+    };
+    poll();
+    state.pollTimer = setInterval(poll, 600);
+  }
+
+  // ── Rendering: Pipeline ──
+  function renderPipeline() {
+    const byPage = new Map();
+    for (const ev of state.events) {
+      if (!byPage.has(ev.page)) byPage.set(ev.page, ev);
+    }
+    const n = Math.max(state.totalPages || 0, byPage.size);
+    const done = byPage.size;
+    const pct = state.status === "done" ? 100 : (n > 0 ? Math.min(98, Math.round((done / n) * 100)) : 8);
+    el.progressLine.style.width = `${pct}%`;
+
+    const chips = [];
+    for (let p = 1; p <= n; p++) {
+      const ev = byPage.get(p);
+      const sel = p === state.selectedPage ? "selected" : "";
+      if (!ev) {
+        chips.push(`<div class="p-chip pending ${sel}" data-page="${p}"><span class="dot"></span><span class="mono">P${p}</span></div>`);
+      } else {
+        const k = ev.kind || "no_table";
+        const kLabel = k === "materials" ? "Мат." : k === "works" ? "Раб." : k === "ignore" ? "Игнор" : "Нет табл.";
+        const extra = ev.rows !== null && ev.rows !== undefined ? ` (${ev.rows})` : "";
+        chips.push(
+          `<div class="p-chip kind-${k} ${sel}" data-page="${p}" title="Поворот ${ev.rot}°, наклон ${ev.skew}°, ${escapeHtml(ev.detail || "")}">` +
+          `<span class="dot"></span><span class="mono">P${p}</span> · ${kLabel}${extra}</div>`
+        );
+      }
+    }
+    el.pipelineChips.innerHTML = chips.join("");
+    el.pipelineChips.querySelectorAll(".p-chip").forEach((c) => {
+      c.addEventListener("click", () => {
+        state.selectedPage = Number(c.dataset.page);
+        renderPipeline();
+        renderFilmstrip();
+        renderScan(true);
+      });
+    });
+  }
+
+  // ── Rendering: Filmstrip & Scan Viewer ──
+  function overlayForPage(pageNum) {
+    return state.overlays.find((o) => o.page === pageNum && (o.kind === "materials" || o.kind === "works"))
+      || state.overlays.find((o) => o.page === pageNum)
+      || null;
+  }
+
+  function renderFilmstrip() {
+    const n = Math.max(state.totalPages || 0, ...state.events.map((e) => e.page), 0);
+    const html = [];
+    for (let p = 1; p <= n; p++) {
+      const ov = overlayForPage(p);
+      const active = p === state.selectedPage ? "active" : "";
+      if (ov) {
+        const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(ov.file)}?token=${encodeURIComponent(TOKEN)}`;
+        const tag = ov.kind === "materials" ? "М" : ov.kind === "works" ? "Р" : "—";
+        html.push(
+          `<div class="thumb ${active}" data-page="${p}" title="Стр. ${p}">` +
+          `<img src="${src}" alt="Стр. ${p}" />` +
+          `<span class="thumb-num">${p}</span>` +
+          `<span class="thumb-tag ${ov.kind}">${tag}</span></div>`
+        );
+      } else {
+        html.push(`<div class="thumb ${active}" data-page="${p}" title="Стр. ${p} (нет таблицы)"><span class="thumb-label">P${p}</span></div>`);
+      }
+    }
+    el.filmstrip.innerHTML = html.join("");
+    el.filmstrip.querySelectorAll(".thumb").forEach((t) => {
+      t.addEventListener("click", () => {
+        state.selectedPage = Number(t.dataset.page);
+        renderPipeline();
+        renderFilmstrip();
+        renderScan(true);
+      });
+    });
+  }
+
+  function applyScanTransform() {
+    el.scanImg.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+    el.zoomVal.textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+
+  function fitScanToWidth() {
+    if (!state.imgNatW || !state.imgNatH) return;
+    const vw = el.scanViewport.clientWidth - 32;
+    const vh = el.scanViewport.clientHeight - 32;
+    if (vw <= 20 || vh <= 20) return;
+    state.zoom = Math.min(vw / state.imgNatW, vh / state.imgNatH, 1.5);
+    state.panX = Math.max(12, (el.scanViewport.clientWidth - state.imgNatW * state.zoom) / 2);
+    state.panY = 12;
+    state.fitMode = true;
+    applyScanTransform();
+  }
+
+  function renderScan(refit = false, hudNote = "") {
+    const ov = overlayForPage(state.selectedPage);
+    if (!ov) {
+      el.scanImg.style.display = "none";
+      el.scanImg.removeAttribute("src");
+      el.scanEmpty.style.display = "flex";
+      el.scanHud.style.display = "none";
+      el.scanKindBadge.className = "scan-kind-badge";
+      el.scanKindBadge.textContent = `Стр. ${state.selectedPage} · нет табл.`;
+      return;
+    }
+    const kindText = ov.kind === "materials" ? "Материалы" : ov.kind === "works" ? "Работы" : "Игнор";
+    el.scanKindBadge.className = `scan-kind-badge ${ov.kind}`;
+    el.scanKindBadge.textContent = `Стр. ${state.selectedPage} · ${kindText}`;
+    el.scanEmpty.style.display = "none";
+    const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(ov.file)}?token=${encodeURIComponent(TOKEN)}`;
+    const changed = el.scanImg.getAttribute("src") !== src;
+    el.scanImg.style.display = "block";
+    if (changed) {
+      el.scanImg.onload = () => {
+        state.imgNatW = el.scanImg.naturalWidth;
+        state.imgNatH = el.scanImg.naturalHeight;
+        fitScanToWidth();
+      };
+      el.scanImg.setAttribute("src", src);
+    } else if (refit && state.fitMode) {
+      fitScanToWidth();
+    }
+    if (hudNote) {
+      el.scanHud.textContent = hudNote;
+      el.scanHud.style.display = "block";
+    } else {
+      el.scanHud.textContent = `Стр. ${state.selectedPage} · ${kindText}`;
+      el.scanHud.style.display = "block";
+    }
+    el.scanViewport.classList.remove("flash");
+    void el.scanViewport.offsetWidth;
+    el.scanViewport.classList.add("flash");
+    setTimeout(() => el.scanViewport.classList.remove("flash"), 260);
+  }
+
+  // ── Filters & Grid ──
+  function populateFilters() {
+    const pages = new Set([...state.materials, ...state.works].map((r) => r.page));
+    const units = new Set([...state.materials, ...state.works].map((r) => r.unit).filter(Boolean));
+    el.pageFilter.innerHTML = `<option value="">Все листы</option>` +
+      Array.from(pages).sort((a, b) => a - b).map((p) => `<option value="${p}">Лист ${p}</option>`).join("");
+    el.unitFilter.innerHTML = `<option value="">Все ед.</option>` +
+      Array.from(units).sort().map((u) => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join("");
+  }
+
+  function filteredRows(section) {
+    const src = section === "materials" ? state.materials : state.works;
+    const q = state.search.trim().toLowerCase();
+    return src.filter((r) => {
+      if (state.pageFilter && String(r.page) !== state.pageFilter) return false;
+      if (state.unitFilter && r.unit !== state.unitFilter) return false;
+      if (state.onlyAnomalies && getAnomalies(r, section).length === 0) return false;
+      if (q) {
+        const hay = `${r.pos} ${r.name} ${r.mark} ${r.unit} ${r.qty}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderCounts() {
+    const agg = aggregateMaterials();
+    el.cntMaterials.textContent = state.materials.length;
+    el.cntWorks.textContent = state.works.length;
+    el.cntSummary.textContent = agg.length;
+    el.cntAudit.textContent = state.auditLog.length;
+    const matAnom = state.materials.filter((r) => getAnomalies(r, "materials").length > 0).length;
+    const wrkAnom = state.works.filter((r) => getAnomalies(r, "works").length > 0).length;
+    el.cntAnom.textContent = state.tab === "works" ? wrkAnom : matAnom;
+  }
+
+  function renderGrid() {
+    renderCounts();
+    el.printTitle.textContent = {
+      materials: "Спецификация оборудования, изделий и материалов",
+      works: "Ведомость объёмов работ",
+      summary: "Сводная ведомость материалов (для снабжения)",
+      audit: "Журнал ручных правок и проверки",
+    }[state.tab] || "Ведомость";
+    el.printMeta.textContent = `Файл: ${state.docName} · Дата: ${new Date().toLocaleString("ru-RU")} · Валюта: ${state.currency}`;
+
+    const isMatOrWrk = state.tab === "materials" || state.tab === "works";
+    el.searchGroup.style.display = state.tab === "audit" ? "none" : "inline-flex";
+    el.pageFilter.style.display = isMatOrWrk ? "" : "none";
+    el.unitFilter.style.display = state.tab === "audit" ? "none" : "";
+    el.btnAnomFilter.style.display = isMatOrWrk ? "" : "none";
+    el.currencySel.style.display = state.showCost ? "" : "none";
+    el.btnLoadPrice.style.display = state.showCost ? "" : "none";
+
+    if (state.tab === "summary") {
+      renderSummaryTable();
+      return;
+    }
+    if (state.tab === "audit") {
+      renderAuditTable();
+      return;
+    }
+
+    const section = state.tab;
+    const rows = filteredRows(section);
+    const showCost = state.showCost;
+    const cur = state.currency;
+
+    if (section === "materials") {
+      el.gridHead.innerHTML = `<tr>
+        <th class="ctr col-check" style="width:38px" title="Проверено">✓</th>
+        <th class="ctr" style="width:44px">Стр.</th>
+        <th style="width:54px">Поз.</th>
+        <th style="width:auto">Наименование</th>
+        <th style="width:170px">Марка / ГОСТ</th>
+        <th style="width:68px">Ед.</th>
+        <th class="num" style="width:76px">Кол-во</th>
+        ${showCost ? `<th class="num" style="width:94px">Цена, ${cur}</th><th class="num" style="width:106px">Сумма, ${cur}</th>` : ""}
+        <th class="ctr col-anom" style="width:36px" title="Предупреждения и ошибки распознавания">▲</th>
+      </tr>`;
+    } else {
+      el.gridHead.innerHTML = `<tr>
+        <th class="ctr col-check" style="width:38px" title="Проверено">✓</th>
+        <th class="ctr" style="width:44px">Стр.</th>
+        <th style="width:auto">Наименование работ</th>
+        <th style="width:76px">Ед.</th>
+        <th class="num" style="width:76px">Кол-во</th>
+        ${showCost ? `<th class="num" style="width:94px">Цена, ${cur}</th><th class="num" style="width:106px">Сумма, ${cur}</th>` : ""}
+        <th class="ctr col-anom" style="width:36px" title="Предупреждения и ошибки распознавания">▲</th>
+      </tr>`;
+    }
+
+    if (!rows.length) {
+      const cols = (section === "materials" ? 8 : 6) + (showCost ? 2 : 0);
+      el.gridBody.innerHTML = `<tr><td colspan="${cols}" class="empty-row">${
+        state.status === "running" ? "Обработка документа… строки появятся по завершении." : "Строк не найдено по текущему фильтру."
+      }</td></tr>`;
+      renderFooter(section);
+      return;
+    }
+
+    const bodyHtml = rows.map((r) => {
+      const anoms = getAnomalies(r, section);
+      const anomFields = new Set(anoms.map((a) => a.field));
+      const anomTitle = anoms.map((a) => a.msg).join("; ");
+      const hasErr = anoms.some((a) => a.level === "err");
+      const sel = state.selectedRowKey === r._id ? "selected" : "";
+      const ver = r.status === "verified" ? "verified" : "";
+      const sum = (r.price !== null && Number.isFinite(Number(r.price)) && Number.isFinite(r.qty))
+        ? r.qty * Number(r.price)
+        : null;
+
+      const cell = (field, content, cls = "") => {
+        const isEdited = !!r.editedFields[field];
+        const isAnom = anomFields.has(field);
+        const origTip = isEdited ? `OCR: ${r.orig[field]} → Правка: ${r[field]} (2x клик для изменения)` : "Двойной клик или Enter для правки";
+        return `<td class="${cls} ${isEdited ? "edited" : ""} ${isAnom ? "anom-cell" : ""}" data-id="${r._id}" data-field="${field}" title="${escapeHtml(origTip)}">${content}</td>`;
+      };
+
+      const checkCell = `<td class="ctr col-check"><button class="check-btn ${r.status === "verified" ? "checked" : ""}" type="button" data-check="${r._id}" aria-label="Отметить строку проверенной" aria-pressed="${r.status === "verified"}" title="Проверено (Пробел)">✓</button></td>`;
+      const anomSym = hasErr ? "✕" : "▲";
+      const anomCell = `<td class="ctr col-anom" title="${escapeHtml(anomTitle)}">${anoms.length ? `<span class="anom-badge ${hasErr ? "err" : ""}" role="img" aria-label="${escapeHtml(anomTitle)}">${anomSym}</span>` : ""}</td>`;
+
+      if (section === "materials") {
+        return `<tr class="${sel} ${ver}" data-id="${r._id}" data-page="${r.page}">
+          ${checkCell}
+          <td class="ctr mono">${r.page}</td>
+          <td class="mono">${escapeHtml(r.pos)}</td>
+          ${cell("name", escapeHtml(r.name), "wrap")}
+          ${cell("mark", r.mark ? escapeHtml(r.mark) : `<span class="muted">—</span>`, "mono")}
+          ${cell("unit", escapeHtml(r.unit), "mono")}
+          ${cell("qty", fmtQty(r.qty), "num")}
+          ${showCost ? `${cell("price", r.price !== null ? fmtNum(r.price, 2) : `<span class="muted">—</span>`, "num")}<td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
+          ${anomCell}
+        </tr>`;
+      }
+      return `<tr class="${sel} ${ver}" data-id="${r._id}" data-page="${r.page}">
+        ${checkCell}
+        <td class="ctr mono">${r.page}</td>
+        ${cell("name", escapeHtml(r.name), "wrap")}
+        ${cell("unit", escapeHtml(r.unit), "mono")}
+        ${cell("qty", fmtQty(r.qty), "num")}
+        ${showCost ? `${cell("price", r.price !== null ? fmtNum(r.price, 2) : `<span class="muted">—</span>`, "num")}<td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
+        ${anomCell}
+      </tr>`;
+    }).join("");
+    el.gridBody.innerHTML = bodyHtml;
+
+    el.gridBody.querySelectorAll("tr").forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest(".check-btn") || e.target.closest(".cell-edit-input")) return;
+        selectRow(tr.dataset.id, section);
+      });
+    });
+    el.gridBody.querySelectorAll(".check-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleVerify(btn.dataset.check, section);
+      });
+    });
+    el.gridBody.querySelectorAll("td[data-field]").forEach((td) => {
+      td.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        startEditCell(td, td.dataset.id, td.dataset.field, section);
+      });
+    });
+    renderFooter(section);
+  }
+
+  function renderSummaryTable() {
+    const agg = aggregateMaterials().filter((g) => {
+      const q = state.search.trim().toLowerCase();
+      if (state.unitFilter && g.unit !== state.unitFilter) return false;
+      if (q && !`${g.name} ${g.mark} ${g.unit}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const cur = state.currency;
+    el.gridHead.innerHTML = `<tr>
+      <th class="ctr" style="width:42px">№</th>
+      <th style="width:auto">Наименование (сводная заявка)</th>
+      <th style="width:170px">Марка / ГОСТ</th>
+      <th style="width:68px">Ед.</th>
+      <th class="num" style="width:88px">Кол-во</th>
+      ${state.showCost ? `<th class="num" style="width:94px">Цена, ${cur}</th><th class="num" style="width:108px">Сумма, ${cur}</th>` : ""}
+      <th class="ctr" style="width:74px">Листы</th>
+      <th class="ctr" style="width:58px">Строк</th>
+    </tr>`;
+    if (!agg.length) {
+      el.gridBody.innerHTML = `<tr><td colspan="${state.showCost ? 9 : 7}" class="empty-row">Нет материалов для сводной заявки.</td></tr>`;
+    } else {
+      el.gridBody.innerHTML = agg.map((g, i) => {
+        const sum = g.price !== null ? g.qty * g.price : null;
+        return `<tr>
+          <td class="ctr mono">${i + 1}</td>
+          <td class="wrap">${escapeHtml(g.name)}</td>
+          <td class="mono">${g.mark ? escapeHtml(g.mark) : `<span class="muted">—</span>`}</td>
+          <td class="mono">${escapeHtml(g.unit)}</td>
+          <td class="num">${fmtQty(g.qty)}</td>
+          ${state.showCost ? `<td class="num">${g.price !== null ? fmtNum(g.price, 2) : `<span class="muted">—</span>`}</td><td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
+          <td class="ctr mono">${escapeHtml(g.pages)}</td>
+          <td class="ctr mono">${g.count}</td>
+        </tr>`;
+      }).join("");
+    }
+    const grandMat = state.materials.reduce((acc, r) => acc + (r.price !== null && Number.isFinite(r.qty) ? r.qty * Number(r.price) : 0), 0);
+    el.footerStats.textContent = `Уникальных позиций: ${agg.length} (из ${state.materials.length} строк)`;
+    el.footerTotal.textContent = state.showCost ? `Материалы: ${fmtNum(grandMat, 2)} ${cur}` : "";
+  }
+
+  function renderAuditTable() {
+    el.gridHead.innerHTML = `<tr>
+      <th style="width:100px">Раздел</th>
+      <th style="width:180px">Позиция</th>
+      <th style="width:90px">Поле</th>
+      <th style="width:auto">Было (OCR)</th>
+      <th style="width:auto">Стало (Правка)</th>
+      <th style="width:86px">Время</th>
+    </tr>`;
+    if (!state.auditLog.length) {
+      el.gridBody.innerHTML = `<tr><td colspan="6" class="empty-row">Ручных правок пока нет. Двойной клик по любой ячейке в таблицах «Материалы» / «Работы» фиксируется здесь.</td></tr>`;
+    } else {
+      el.gridBody.innerHTML = state.auditLog.map((e) => `<tr>
+        <td><span class="tag-inline">${escapeHtml(e.section)}</span></td>
+        <td class="mono">${escapeHtml(e.row_label)}</td>
+        <td class="mono">${escapeHtml(e.field)}</td>
+        <td class="wrap muted">${escapeHtml(e.before)}</td>
+        <td class="wrap">${escapeHtml(e.after)}</td>
+        <td class="mono">${escapeHtml(e.ts)}</td>
+      </tr>`).join("");
+    }
+    el.footerStats.textContent = `Всего ручных правок: ${state.auditLog.length} · OCR время: ${Number(state.elapsed || 0).toFixed(1)}s`;
+    el.footerTotal.textContent = "";
+  }
+
+  function renderFooter(section) {
+    const arr = section === "materials" ? state.materials : state.works;
+    const verCount = arr.filter((r) => r.status === "verified").length;
+    const anomCount = arr.filter((r) => getAnomalies(r, section).length > 0).length;
+    const totalMat = state.materials.reduce((a, r) => a + (r.price !== null && Number.isFinite(r.qty) ? r.qty * Number(r.price) : 0), 0);
+    const totalWrk = state.works.reduce((a, r) => a + (r.price !== null && Number.isFinite(r.qty) ? r.qty * Number(r.price) : 0), 0);
+    el.footerStats.textContent = `Проверено ${verCount} / ${arr.length} · Проверить: ${anomCount} · Правок: ${state.auditLog.length}`;
+    if (state.showCost) {
+      el.footerTotal.textContent = `Итого объект: ${fmtNum(totalMat + totalWrk, 2)} ${state.currency}`;
+    } else {
+      el.footerTotal.textContent = "";
+    }
+  }
+
+  function findRow(id, section) {
+    const arr = section === "materials" ? state.materials : state.works;
+    return arr.find((r) => r._id === id) || null;
+  }
+
+  function selectRow(id, section) {
+    const r = findRow(id, section);
+    if (!r) return;
+    state.selectedRowKey = id;
+    const pageChanged = state.selectedPage !== r.page;
+    state.selectedPage = r.page;
+    el.gridBody.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("selected", tr.dataset.id === id));
+    if (pageChanged) {
+      renderPipeline();
+      renderFilmstrip();
+    }
+    const label = section === "materials" ? `Стр. ${r.page} · Поз. ${r.pos || "—"}` : `Стр. ${r.page} · Работа`;
+    renderScan(pageChanged, label);
+    const thumb = el.filmstrip.querySelector(`.thumb[data-page="${r.page}"]`);
+    if (thumb) thumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }
+
+  function toggleVerify(id, section) {
+    const r = findRow(id, section);
+    if (!r) return;
+    const before = r.status;
+    const after = before === "verified" ? "auto" : "verified";
+    r.status = after;
+    pushUndo({ type: "verify", section, id, before, after });
+    renderGrid();
+  }
+
+  function startEditCell(td, id, field, section) {
+    const r = findRow(id, section);
+    if (!r || td.querySelector(".cell-edit-input")) return;
+    const input = document.createElement("input");
+    input.className = "cell-edit-input";
+    if (field === "qty" || field === "price") input.classList.add("mono");
+    input.value = r[field] === null || r[field] === undefined ? "" : String(r[field]);
+    td.appendChild(input);
+    input.focus();
+    input.select();
+
+    let committed = false;
+    const tryCommit = (keepFocusOnError) => {
+      if (committed) return;
+      const raw = input.value.trim();
+      const prev = r[field];
+      if (field === "qty" || field === "price") {
+        const parsed = raw === "" ? (field === "price" ? null : NaN) : Number(raw.replace(/\s+/g, "").replace(",", "."));
+        if (field === "qty" && (!Number.isFinite(parsed) || parsed <= 0)) {
+          showToast("Укажите положительное число, например 12,5", true);
+          input.classList.add("invalid");
+          if (keepFocusOnError) {
+            input.focus();
+            return;
+          }
+          committed = true;
+          renderGrid();
+          return;
+        }
+        if (field === "price" && parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
+          showToast("Укажите неотрицательную цену, например 45,20", true);
+          input.classList.add("invalid");
+          if (keepFocusOnError) {
+            input.focus();
+            return;
+          }
+          committed = true;
+          renderGrid();
+          return;
+        }
+        committed = true;
+        if (prev !== parsed) {
+          const prevEdited = r.edited;
+          const prevEditedField = !!r.editedFields[field];
+          r[field] = parsed;
+          if (field !== "price") {
+            r.edited = true;
+            r.editedFields[field] = true;
+          }
+          const auditEntry = {
+            section: section === "materials" ? "Материалы" : "Работы",
+            row_label: r.pos || `Стр. ${r.page}`,
+            field,
+            before: prev === null ? "—" : String(prev),
+            after: parsed === null ? "—" : String(parsed),
+            ts: new Date().toLocaleTimeString("ru-RU"),
+          };
+          state.auditLog.unshift(auditEntry);
+          pushUndo({
+            type: "cell",
+            section,
+            id,
+            field,
+            before: prev,
+            after: parsed,
+            prevEdited,
+            prevEditedField,
+            auditEntry,
+          });
+        }
+      } else {
+        committed = true;
+        if (prev !== raw) {
+          const prevEdited = r.edited;
+          const prevEditedField = !!r.editedFields[field];
+          r[field] = raw;
+          r.edited = true;
+          r.editedFields[field] = true;
+          const auditEntry = {
+            section: section === "materials" ? "Материалы" : "Работы",
+            row_label: r.pos || `Стр. ${r.page}`,
+            field,
+            before: prev === "" ? "—" : String(prev),
+            after: raw === "" ? "—" : raw,
+            ts: new Date().toLocaleTimeString("ru-RU"),
+          };
+          state.auditLog.unshift(auditEntry);
+          pushUndo({
+            type: "cell",
+            section,
+            id,
+            field,
+            before: prev,
+            after: raw,
+            prevEdited,
+            prevEditedField,
+            auditEntry,
+          });
+        }
+      }
+      renderGrid();
+    };
+    input.addEventListener("input", () => input.classList.remove("invalid"));
+    input.addEventListener("blur", () => tryCommit(false));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); tryCommit(true); }
+      if (e.key === "Escape") { committed = true; renderGrid(); }
+    });
+  }
+
+  // ── Exports ──
+  function exportPayload() {
+    return {
+      doc_name: state.docName,
+      currency: state.currency,
+      materials: state.materials,
+      works: state.works,
+      summary: { elapsed_s: state.elapsed, pages: state.summary?.pages || [] },
+      audit_log: state.auditLog,
+    };
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function baseStem() {
+    return (state.docName || "smetchik").replace(/\.pdf$/i, "").replace(/[^\wа-яА-ЯёЁ\-]+/g, "_");
+  }
+
+  async function exportXlsx() {
+    const resp = await apiFetch("/api/export/xlsx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(exportPayload()),
+    });
+    if (!resp.ok) { showToast("Ошибка генерации Excel", true); return; }
+    downloadBlob(await resp.blob(), `${baseStem()}_smeta.xlsx`);
+    showToast("Excel (.xlsx, 4 листа с формулами) сохранён");
+  }
+
+  async function exportCsv(preset, suffix) {
+    const payload = exportPayload();
+    payload.preset = preset;
+    const resp = await apiFetch("/api/export/csv", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) { showToast("Ошибка генерации CSV", true); return; }
+    downloadBlob(await resp.blob(), `${baseStem()}_${suffix}.csv`);
+    showToast(`CSV (${suffix}) сохранён (UTF-8 BOM, ;)`);
+  }
+
+  function exportJson() {
+    const content = state.rawAnswerJson || JSON.stringify({
+      materials: state.materials.map(({ page, pos, name, mark, unit, qty }) => ({ page, pos, name, mark, unit, qty })),
+      works: state.works.map(({ page, name, unit, qty }) => ({ page, name, unit, qty })),
+    }, null, 2) + "\n";
+    downloadBlob(new Blob([content], { type: "application/json;charset=utf-8" }), "answer.json");
+    showToast("Эталонный answer.json сохранён");
+  }
+
+  function applyPriceCsv(text) {
+    const map = new Map();
+    for (const line of text.split(/\r?\n/)) {
+      const parts = line.split(/[;\t]/);
+      if (parts.length < 2) continue;
+      const key = parts[0].trim().toLowerCase();
+      const val = Number(parts[1].trim().replace(/\s+/g, "").replace(",", "."));
+      if (key && Number.isFinite(val) && val >= 0) map.set(key, val);
+    }
+    const changes = [];
+    for (const r of state.materials) {
+      const k1 = r.mark.trim().toLowerCase();
+      const k2 = r.name.trim().toLowerCase();
+      const next = (k1 && map.has(k1)) ? map.get(k1) : (k2 && map.has(k2) ? map.get(k2) : undefined);
+      if (next !== undefined && next !== r.price) {
+        changes.push({ section: "materials", id: r._id, before: r.price, after: next });
+        r.price = next;
+      }
+    }
+    for (const r of state.works) {
+      const k = r.name.trim().toLowerCase();
+      if (k && map.has(k) && map.get(k) !== r.price) {
+        changes.push({ section: "works", id: r._id, before: r.price, after: map.get(k) });
+        r.price = map.get(k);
+      }
+    }
+    if (changes.length) {
+      pushUndo({ type: "price_batch", changes });
+    }
+    state.showCost = true;
+    savePrefs();
+    el.btnCostToggle.classList.add("active");
+    el.btnCostToggle.setAttribute("aria-pressed", "true");
+    renderGrid();
+    showToast(`Загружено цен: ${map.size}, совпадений: ${changes.length}`);
+  }
+
+  function runSearch() {
+    state.search = el.searchInput.value;
+    renderGrid();
+    el.searchInput.focus();
+  }
+
+  applySavedPrefs();
+
+  el.btnPickPdf.addEventListener("click", () => el.filePdfInput.click());
+  el.btnWelcomePick.addEventListener("click", () => el.filePdfInput.click());
+  el.filePdfInput.addEventListener("change", () => {
+    const f = el.filePdfInput.files[0];
+    if (f) startUpload(f);
+    el.filePdfInput.value = "";
+  });
+  el.btnUndo.addEventListener("click", performUndo);
+  el.btnRedo.addEventListener("click", performRedo);
+  el.btnTheme.addEventListener("click", () => {
+    applyTheme(state.theme === "dark" ? "light" : "dark", true);
+  });
+  el.btnMoreExport.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = el.exportMenu.classList.toggle("open");
+    el.btnMoreExport.setAttribute("aria-expanded", String(open));
+  });
+  document.addEventListener("click", () => {
+    el.exportMenu.classList.remove("open");
+    el.btnMoreExport.setAttribute("aria-expanded", "false");
+  });
+  el.btnExportXlsx.addEventListener("click", exportXlsx);
+  el.btnExportCsvMat.addEventListener("click", () => { el.exportMenu.classList.remove("open"); exportCsv("1c_materials", "1C_materials"); });
+  el.btnExportCsvWrk.addEventListener("click", () => { el.exportMenu.classList.remove("open"); exportCsv("grand_works", "VOR_works"); });
+  el.btnExportJson.addEventListener("click", () => { el.exportMenu.classList.remove("open"); exportJson(); });
+  el.btnPrint.addEventListener("click", () => window.print());
+  el.btnShutdown.addEventListener("click", async () => {
+    try { await apiFetch("/api/shutdown", { method: "POST" }); } catch (err) { console.warn("shutdown:", err); }
+    window.close();
+    document.body.innerHTML = `<div style="padding:48px;font-family:'Segoe UI',system-ui,sans-serif;color:var(--ink-1);">Локальный сервер «Сметчик» остановлен. Это окно можно закрыть.</div>`;
+  });
+
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((x) => {
+        x.classList.remove("active");
+        x.setAttribute("aria-selected", "false");
+      });
+      t.classList.add("active");
+      t.setAttribute("aria-selected", "true");
+      state.tab = t.dataset.tab;
+      renderGrid();
+    });
+  });
+
+  el.searchInput.addEventListener("input", () => { state.search = el.searchInput.value; renderGrid(); });
+  el.searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); runSearch(); }
+  });
+  el.btnSearchGo.addEventListener("click", runSearch);
+  el.pageFilter.addEventListener("change", () => { state.pageFilter = el.pageFilter.value; renderGrid(); });
+  el.unitFilter.addEventListener("change", () => { state.unitFilter = el.unitFilter.value; renderGrid(); });
+  el.btnAnomFilter.addEventListener("click", () => {
+    state.onlyAnomalies = !state.onlyAnomalies;
+    el.btnAnomFilter.classList.toggle("warn-active", state.onlyAnomalies);
+    el.btnAnomFilter.setAttribute("aria-pressed", String(state.onlyAnomalies));
+    renderGrid();
+  });
+  el.btnCostToggle.addEventListener("click", () => {
+    state.showCost = !state.showCost;
+    el.btnCostToggle.classList.toggle("active", state.showCost);
+    el.btnCostToggle.setAttribute("aria-pressed", String(state.showCost));
+    savePrefs();
+    renderGrid();
+  });
+  el.currencySel.addEventListener("change", () => {
+    state.currency = el.currencySel.value;
+    savePrefs();
+    renderGrid();
+  });
+  el.btnLoadPrice.addEventListener("click", () => el.filePriceInput.click());
+  el.filePriceInput.addEventListener("change", async () => {
+    const f = el.filePriceInput.files[0];
+    if (f) applyPriceCsv(await f.text());
+    el.filePriceInput.value = "";
+  });
+
+  // Scan zoom & pan
+  el.btnZoomIn.addEventListener("click", () => { state.fitMode = false; state.zoom = Math.min(4, state.zoom * 1.25); applyScanTransform(); });
+  el.btnZoomOut.addEventListener("click", () => { state.fitMode = false; state.zoom = Math.max(0.2, state.zoom / 1.25); applyScanTransform(); });
+  el.btnZoomFit.addEventListener("click", fitScanToWidth);
+  el.btnZoomReset.addEventListener("click", () => { state.fitMode = false; state.zoom = 1; state.panX = 16; state.panY = 16; applyScanTransform(); });
+  el.scanViewport.addEventListener("wheel", (e) => {
+    if (!state.imgNatW) return;
+    e.preventDefault();
+    state.fitMode = false;
+    const rect = el.scanViewport.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const next = Math.max(0.2, Math.min(5, state.zoom * factor));
+    state.panX = mx - (mx - state.panX) * (next / state.zoom);
+    state.panY = my - (my - state.panY) * (next / state.zoom);
+    state.zoom = next;
+    applyScanTransform();
+  }, { passive: false });
+
+  let panning = false, px0 = 0, py0 = 0;
+  el.scanViewport.addEventListener("mousedown", (e) => {
+    if (!state.imgNatW) return;
+    panning = true; px0 = e.clientX - state.panX; py0 = e.clientY - state.panY;
+    el.scanViewport.classList.add("panning");
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!panning) return;
+    state.panX = e.clientX - px0; state.panY = e.clientY - py0;
+    applyScanTransform();
+  });
+  window.addEventListener("mouseup", () => {
+    panning = false;
+    el.scanViewport.classList.remove("panning");
+  });
+
+  // Draggable split sash
+  let draggingSash = false;
+  el.sash.addEventListener("mousedown", () => { draggingSash = true; el.sash.classList.add("dragging"); });
+  window.addEventListener("mousemove", (e) => {
+    if (!draggingSash) return;
+    const pct = Math.max(24, Math.min(72, (e.clientX / window.innerWidth) * 100));
+    state.splitPct = pct;
+    document.documentElement.style.setProperty("--split", `${pct.toFixed(1)}%`);
+    if (state.fitMode) fitScanToWidth();
+  });
+  window.addEventListener("mouseup", () => {
+    if (draggingSash) {
+      draggingSash = false;
+      el.sash.classList.remove("dragging");
+      savePrefs();
+    }
+  });
+  window.addEventListener("resize", () => { if (state.fitMode) fitScanToWidth(); });
+
+  // Window-wide Drag & Drop
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    dragDepth++;
+    el.dragOverlay.classList.add("visible");
+    el.welcomeDropCard.classList.add("dragover");
+  });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      el.dragOverlay.classList.remove("visible");
+      el.welcomeDropCard.classList.remove("dragover");
+    }
+  });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    el.dragOverlay.classList.remove("visible");
+    el.welcomeDropCard.classList.remove("dragover");
+    const f = e.dataTransfer?.files?.[0];
+    if (f) startUpload(f);
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    const inField = e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA";
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && key === "f") {
+      if (state.status !== "idle" && state.tab !== "audit") {
+        e.preventDefault();
+        el.searchInput.focus();
+        el.searchInput.select();
+      }
+      return;
+    }
+    if (!inField && (e.ctrlKey || e.metaKey) && key === "z" && !e.shiftKey) {
+      e.preventDefault();
+      performUndo();
+      return;
+    }
+    if (!inField && (e.ctrlKey || e.metaKey) && (key === "y" || (key === "z" && e.shiftKey))) {
+      e.preventDefault();
+      performRedo();
+      return;
+    }
+    if (inField) return;
+    if (state.tab !== "materials" && state.tab !== "works") return;
+    const rows = filteredRows(state.tab);
+    if (!rows.length) return;
+    const idx = rows.findIndex((r) => r._id === state.selectedRowKey);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      selectRow(rows[Math.min(rows.length - 1, idx + 1)]._id, state.tab);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      selectRow(rows[Math.max(0, idx <= 0 ? 0 : idx - 1)]._id, state.tab);
+    } else if (e.key === " " && idx >= 0) {
+      e.preventDefault();
+      toggleVerify(rows[idx]._id, state.tab);
+    }
+  });
+
+  // Heartbeat keepalive
+  setInterval(() => { apiFetch("/api/ping", { method: "POST" }).catch(() => {}); }, 5000);
+})();
+</script>
+</body>
+</html>

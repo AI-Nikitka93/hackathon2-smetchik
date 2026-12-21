@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
-[![Tests](https://img.shields.io/badge/tests-48%20passed-brightgreen)](#running-tests)
+[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)](#running-tests)
 
 [Русский](README.md) | **English**
 
@@ -68,6 +68,22 @@ Optional:
 - Once downloaded, `./models/` is completely self-contained — no internet access is required at runtime.
 
 ## Usage
+
+### Desktop Workbench — Smetchik Studio (Offline)
+
+For side-by-side verification of detected table overlays on PDF pages, inline cell editing, and Excel export, launch **`run_studio.bat`** (Windows 1-click) or run:
+
+```bash
+# Linux/macOS:
+.venv/bin/python scripts/studio_app.py
+
+# Windows (PowerShell):
+.venv\Scripts\python scripts/studio_app.py
+```
+
+- **Zero extra dependencies** — both the local server (`scripts/studio_app.py`) and native `.xlsx`/CSV exporter (`scripts/xlsx_export.py`) use pure Python stdlib and bind strictly to `127.0.0.1`.
+- **Features:** synchronized PDF overlays & tables, anomaly markers, inline editing with `Undo/Redo`, unit-price calculator, manual edit audit log, light/dark theme toggle, and native Excel (`.xlsx`) / CSV export.
+- **Core untouched:** `solve.py`, `requirements.txt`, `requirements.lock`, and reference `answer.json` remain unchanged and fully compatible with automated judging.
 
 ### 1-Click Launch (Windows, no terminal required)
 
@@ -135,7 +151,7 @@ Flags:
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Expected: **`48 passed`** (exit code `0`).
+Expected: **`62 passed`** (exit code `0`).
 
 ## Performance & Resources
 

@@ -248,7 +248,7 @@ def _has_outer_borders(
     return True
 
 
-def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
+def detect_tables(bgr: np.ndarray, *, _allow_split: bool = True) -> list[TableRegion]:
     """Detect main grid tables on a GOST/SPDS engineering drawing or specification page.
 
     Automatically excludes:
@@ -267,23 +267,17 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
     h, w = gray.shape
     h_mask, v_mask = _extract_line_masks(gray)
 
-    # First find all horizontal lines spanning at least 45% of the page width (bow-tolerant)
-    h_all = _find_row_cuts_cc(h_mask, 0, w, 0, h, min_cov=0.45)
-    if len(h_all) < 3:
-        # Fallback: relax to 35% for smaller embedded tables
-        h_all = _find_row_cuts_cc(h_mask, 0, w, 0, h, min_cov=0.35)
-    if len(h_all) < 3:
-        return []
-
     def _overlaps_excluded(ya: int, yb: int, excluded: list[tuple[int, int]]) -> bool:
         return any(ya < ey2 and yb > ey1 for ey1, ey2 in excluded)
 
     def _detect_single_table(
+        h_all: list[int],
         h_mask: np.ndarray,
         v_mask: np.ndarray,
         w: int,
         h: int,
         exclude_y_ranges: list[tuple[int, int]],
+        min_span_ratio: float,
     ) -> TableRegion | None:
         # Candidate table top/bottom bounds: exclude outer page frame top/bottom if blank gap follows
         cand_col_cuts: list[int] = []
@@ -305,8 +299,10 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
             xs = _strip_outer_margin_cols(h_mask, xs, [y1, y2])
             if len(xs) < 5 or len(xs) > 15:
                 continue
+            if min_span_ratio < 0.45 and y1 > h * 0.65 and xs[0] > w * 0.45:
+                continue
             span_ratio = (xs[-1] - xs[0]) / float(w)
-            if span_ratio < 0.48:
+            if span_ratio < min_span_ratio:
                 continue
             check_end_idx = min(len(h_all) - 1, i + 6)
             consistent_rows = 0
@@ -368,7 +364,7 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
                 break
             if _overlaps_excluded(ry1, ry2, exclude_y_ranges):
                 break
-            ok, _mr, extra_count = _band_metrics(v_mask, ry1, ry2, cand_col_cuts, tol=16)
+            ok, mr, extra_count = _band_metrics(v_mask, ry1, ry2, cand_col_cuts, tol=16)
             if not ok:
                 # Bridge a single full-width merged section-heading row (outer borders intact,
                 # no extra grid verticals, compact height, next row resumes canonical columns).
@@ -386,6 +382,42 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
                         and _band_matches_cols(v_mask, ny1, ny2, cand_col_cuts, tol=16)[0]
                     ):
                         bridged = True
+                # Bridge 1-2 compact rows crossed by a circular rubber stamp or faint Excel grid
+                # (outer borders intact, mr >= 0.55, extra_count <= 4, canonical row resumes below).
+                if (
+                    not bridged
+                    and (ry2 - ry1) <= h * 0.14
+                    and mr >= 0.55
+                    and extra_count <= 4
+                    and _has_outer_borders(v_mask, ry1, ry2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                ):
+                    for k in (1, 2):
+                        if end_idx + k >= len(row_lines):
+                            break
+                        chain_ok = True
+                        for step_idx in range(end_idx, end_idx + k - 1):
+                            sy1, sy2 = row_lines[step_idx], row_lines[step_idx + 1]
+                            if (
+                                (sy2 - sy1) > h * 0.14
+                                or _overlaps_excluded(sy1, sy2, exclude_y_ranges)
+                                or not _has_outer_borders(v_mask, sy1, sy2, cand_col_cuts[0], cand_col_cuts[-1], tol=16)
+                            ):
+                                chain_ok = False
+                                break
+                            _sok, smr, sextra = _band_metrics(v_mask, sy1, sy2, cand_col_cuts, tol=16)
+                            if smr < 0.55 or sextra > 4:
+                                chain_ok = False
+                                break
+                        if not chain_ok:
+                            break
+                        ty1, ty2 = row_lines[end_idx + k - 1], row_lines[end_idx + k]
+                        if (
+                            (ty2 - ty1) <= h * 0.45
+                            and not _overlaps_excluded(ty1, ty2, exclude_y_ranges)
+                            and _band_matches_cols(v_mask, ty1, ty2, cand_col_cuts, tol=16)[0]
+                        ):
+                            bridged = True
+                            break
                 if not bridged:
                     break
             end_idx += 1
@@ -413,17 +445,74 @@ def detect_tables(bgr: np.ndarray) -> list[TableRegion]:
             page_height=h,
         )
 
-    tables: list[TableRegion] = []
-    exclude_y_ranges: list[tuple[int, int]] = []
-    for _ in range(3):
-        found = _detect_single_table(h_mask, v_mask, w, h, exclude_y_ranges)
-        if found is None:
-            break
-        tables.append(found)
-        exclude_y_ranges.append((found.bbox[1], found.bbox[3]))
+    def _run_pass(min_h_covs: tuple[float, ...], min_span_ratio: float, max_tables: int = 3) -> list[TableRegion]:
+        h_all: list[int] = []
+        for cov in min_h_covs:
+            h_all = _find_row_cuts_cc(h_mask, 0, w, 0, h, min_cov=cov)
+            if len(h_all) >= 3:
+                break
+        if len(h_all) < 3:
+            return []
+        found_tables: list[TableRegion] = []
+        exclude_y_ranges: list[tuple[int, int]] = []
+        for _ in range(max_tables):
+            found = _detect_single_table(h_all, h_mask, v_mask, w, h, exclude_y_ranges, min_span_ratio)
+            if found is None:
+                break
+            found_tables.append(found)
+            exclude_y_ranges.append((found.bbox[1], found.bbox[3]))
+        found_tables.sort(key=lambda t: t.bbox[1])
+        return found_tables
 
-    tables.sort(key=lambda t: t.bbox[1])
-    return tables
+    # Pass 1: standard-width GOST tables (exact existing behavior)
+    tables = _run_pass((0.45, 0.35), min_span_ratio=0.48, max_tables=3)
+    if tables:
+        return tables
+    # Pass 2: narrow side/embedded tables on wide A2/A3 sheets (only if Pass 1 found nothing)
+    tables = _run_pass((0.26,), min_span_ratio=0.28, max_tables=4)
+    if tables:
+        return tables
+    # Pass 3: side-by-side two-page spread separated by a clean vertical white gutter
+    if _allow_split and w > int(h * 1.15):
+        combined = ((h_mask > 0) | (v_mask > 0)).astype(np.uint8)
+        col_proj = np.sum(combined, axis=0)
+        x_lo = max(5, int(w * 0.42))
+        x_hi = min(w - 5, int(w * 0.58))
+        if x_hi > x_lo:
+            best_x = x_lo
+            best_sum = int(combined.shape[0]) * 9
+            for cx in range(x_lo, x_hi + 1):
+                strip_sum = int(np.sum(col_proj[cx - 4 : cx + 5]))
+                if strip_sum < best_sum:
+                    best_sum = strip_sum
+                    best_x = cx
+            if best_sum <= 4:
+                left_tables = detect_tables(bgr[:, :best_x], _allow_split=False)
+                right_tables = detect_tables(bgr[:, best_x:], _allow_split=False)
+                if len(left_tables) + len(right_tables) >= 2:
+                    merged: list[TableRegion] = []
+                    for t in left_tables:
+                        merged.append(
+                            TableRegion(
+                                bbox=t.bbox,
+                                col_cuts=list(t.col_cuts),
+                                row_cuts=list(t.row_cuts),
+                                page_width=w,
+                                page_height=h,
+                            )
+                        )
+                    for t in right_tables:
+                        merged.append(
+                            TableRegion(
+                                bbox=(t.bbox[0] + best_x, t.bbox[1], t.bbox[2] + best_x, t.bbox[3]),
+                                col_cuts=[c + best_x for c in t.col_cuts],
+                                row_cuts=list(t.row_cuts),
+                                page_width=w,
+                                page_height=h,
+                            )
+                        )
+                    return merged
+    return []
 
 
 def extract_table_caption_text(bgr: np.ndarray, table: TableRegion, ocr_fn) -> str:

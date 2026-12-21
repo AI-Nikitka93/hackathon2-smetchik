@@ -871,3 +871,277 @@ def test_classifier_latin_o_homoglyph_in_poz():
     )
     assert cls.kind == "materials"
     assert map_materials_columns(hdr, n_cols=6)["pos"] == 0
+
+
+def test_map_columns_homoglyphs_and_mass_exclusion():
+    """Mass/weight columns must never steal 'unit'; Latin homoglyphs in headers map cleanly."""
+    from smetchik.parsers import map_materials_columns, map_works_columns
+
+    mat_hdr = [
+        [
+            "Поз.",
+            "Наименование и техническая характеристика",
+            "Тип, марка, обозначение документа",
+            "Код продукции",
+            "Поставщик",
+            "Ед. ИЗM.",
+            "Кол.",
+            "Macca 1 ед., кг",
+            "Примечание",
+        ]
+    ]
+    m_roles = map_materials_columns(mat_hdr, n_cols=9)
+    assert m_roles["unit"] == 5
+    assert m_roles["qty"] == 6
+
+    wrk_hdr = [["№o n/n", "Наименование работ", "Ед. ИЗM.", "Kол-во", "Примечание"]]
+    w_roles = map_works_columns(wrk_hdr, n_cols=5)
+    assert w_roles["unit"] == 2
+    assert w_roles["qty"] == 3
+
+
+def test_colored_handwritten_correction_ignores_bw_and_reads_blue_pen():
+    """B&W cell returns None; blue-pen strikethrough + adjacent blue correction is extracted."""
+    import cv2
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+
+    ocr = LocalOCREngine()
+    # 1. Pure B&W printed cell must return None (zero impact on standard B&W scans)
+    bw = np.full((60, 220, 3), 255, dtype=np.uint8)
+    cv2.putText(bw, "OKB-T-16P", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (20, 20, 20), 2)
+    assert ocr.extract_colored_handwritten_correction(bw) is None
+
+    # 2. Struck-through black text with blue pen line + blue correction in adjacent empty cell
+    struck = bw.copy()
+    cv2.line(struck, (6, 32), (185, 32), (180, 70, 20), 2)  # blue strike line (BGR)
+    adj = np.full((60, 220, 3), 255, dtype=np.uint8)
+    cv2.putText(adj, "OKL-0,22-8P", (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (180, 70, 20), 2)
+    corr = ocr.extract_colored_handwritten_correction(struck, adjacent_img=adj)
+    assert corr is not None
+    txt, score = corr
+    assert score >= 0.70
+    assert "0,22" in txt or "0.22" in txt
+    assert "16P" not in txt and "16П" not in txt
+
+
+def test_normalize_unit_ocr_variants_and_ed_u3m_header():
+    """OCR variants (100n.M, ra, rа, n.M, δyxmа) and 'Ed. U3M.' header map cleanly."""
+    from smetchik.parsers import map_materials_columns
+
+    assert normalize_unit("100n.M") == "100п.м"
+    assert normalize_unit("ra") == "га"
+    assert normalize_unit("rа") == "га"
+    assert normalize_unit("n.M") == "п.м"
+    assert normalize_unit("δyxmа") == "бухта"
+    assert expand_dual_values("KM / δyxmа", "1,45/2") == [("км", 1.45), ("бухта", 2)]
+    hdr = [["Поз.", "Наименование", "Марка", "Код", "Ed. U3M.", "Кол."]]
+    assert map_materials_columns(hdr, n_cols=6)["unit"] == 4
+
+
+def test_detect_tables_narrow_multi_tables_on_wide_sheet():
+    """Pass-2 fallback detects narrow (~35% width) stacked tables on wide A3-aspect sheets."""
+    import numpy as np
+
+    img = np.full((1200, 1800, 3), 255, dtype=np.uint8)
+    # Outer drawing border
+    img[40:43, 40:1760] = 0
+    img[1157:1160, 40:1760] = 0
+    img[40:1160, 40:43] = 0
+    img[40:1160, 1757:1760] = 0
+
+    xs = [120, 210, 480, 620, 690, 750]  # width 630px = 35% of 1800px
+    for y_start in (150, 560):
+        ys = [y_start + k * 55 for k in range(5)]
+        for y in ys:
+            img[y:y + 3, xs[0]:xs[-1] + 3] = 0
+        for x in xs:
+            img[ys[0]:ys[-1] + 3, x:x + 3] = 0
+
+    tables = detect_tables(img)
+    assert len(tables) == 2, f"Expected 2 narrow side tables, got {len(tables)}"
+
+
+def test_parse_qty_foreman_annotations_and_struck_row():
+    """Foreman approval marks around a single quantity parse cleanly; struck rows do not merge."""
+    assert parse_qty("16,5 OK") == 16.5
+    assert parse_qty("124 проверено") == 124
+    assert parse_qty("√ 2,18 OK") == 2.18
+    assert parse_qty("1,35 проверено") == 1.35
+    for bad in ("-Z72", "HTA 390", "10 OK 20", "250 мм", "OK", "-16,5 OK"):
+        assert parse_qty(bad) is None, f"Expected None for {bad!r}"
+
+    assert normalize_unit("WT") == "шт"
+    assert normalize_unit("P.M") == "п.м"
+    assert normalize_unit("р.м") == "п.м"
+    assert normalize_unit("рм") == "рм"
+
+    roles = {"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6}
+    rows = [
+        ParsedRow([_cell("Поз."), _cell("Наименование"), _cell("Марка"), _cell(""), _cell(""), _cell("Ед."), _cell("Кол.")]),
+        ParsedRow([_cell("2"), _cell("Пигтейл оптический"), _cell("SC/UPC OS2"), _cell(""), _cell(""), _cell("шт"), _cell("72")]),
+        ParsedRow([_cell("A"), _cell("Адаптер зачеркнутый"), _cell("SC/UPC"), _cell(""), _cell(""), _cell("WT"), _cell("-Z72")]),
+        ParsedRow([_cell("4"), _cell("Патч-корд"), _cell("LC-SC OS2"), _cell(""), _cell(""), _cell("шт"), _cell("24")]),
+    ]
+    mats, _ = parse_materials_table(rows, page_num=4, col_roles=roles, header_rows=1)
+    assert len(mats) == 2
+    assert mats[0]["name"] == "Пигтейл оптический"
+    assert mats[0]["mark"] == "SC/UPC OS2"
+    assert mats[1]["pos"] == "4"
+
+
+def test_estimate_hough_skew_angle_tilted_grid():
+    """Hough fallback recovers a ~6 deg skewed table on a noisy background."""
+    import cv2
+    import numpy as np
+    from smetchik.preprocess import deskew_image, estimate_hough_skew_angle
+
+    rng = np.random.default_rng(42)
+    base = np.full((1100, 1500, 3), 235, dtype=np.uint8)
+    for y in range(250, 810, 80):
+        cv2.line(base, (220, y), (1280, y), (20, 20, 20), 3)
+    for x in (220, 320, 820, 1020, 1150, 1280):
+        cv2.line(base, (x, 250), (x, 810), (20, 20, 20), 3)
+    rot_mat = cv2.getRotationMatrix2D((750.0, 550.0), 6.0, 1.0)
+    tilted = cv2.warpAffine(base, rot_mat, (1500, 1100), borderValue=(195, 195, 195))
+    noise = rng.integers(-8, 9, size=tilted.shape, dtype=np.int16)
+    noisy = np.clip(tilted.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+    est = estimate_hough_skew_angle(noisy, max_abs_deg=12.0)
+    assert abs(est - (-6.0)) <= 1.0, f"Expected ~ -6.0 deg, got {est}"
+    tabs = detect_tables(deskew_image(noisy, est))
+    assert len(tabs) == 1
+
+
+def test_detect_tables_side_by_side_spread():
+    """Pass-3 gutter split finds two side-by-side 9-col tables in left-to-right order."""
+    import numpy as np
+
+    w, h = 2200, 1400
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    rel_xs = [80, 140, 420, 620, 720, 820, 880, 940, 990]
+    ys = [260 + k * 55 for k in range(6)]
+    for offset in (0, 1140):
+        for y in ys:
+            img[y:y + 3, offset + rel_xs[0]:offset + rel_xs[-1] + 3] = 0
+        for rx in rel_xs:
+            img[ys[0]:ys[-1] + 3, offset + rx:offset + rx + 3] = 0
+
+    tables = detect_tables(img)
+    assert len(tables) == 2, f"Expected 2 side-by-side tables, got {len(tables)}"
+    assert tables[0].bbox[2] < tables[1].bbox[0]
+    assert tables[0].page_width == w and tables[1].page_width == w
+    assert tables[1].col_cuts[0] >= 1100
+
+
+def test_diagonal_cross_strike_and_blue_stamp_suppression():
+    """Diagonal blue cross activates adjacent correction; blue stamp is suppressed for numeric OCR."""
+    import cv2
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+
+    ocr = LocalOCREngine()
+    # 1. Diagonal blue X over black mark + blue adjacent correction
+    struck = np.full((80, 240, 3), 255, dtype=np.uint8)
+    cv2.putText(struck, "ABBSHV-4x50", (12, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (20, 20, 20), 2)
+    cv2.line(struck, (18, 18), (195, 62), (185, 70, 20), 2)
+    cv2.line(struck, (18, 62), (195, 18), (185, 70, 20), 2)
+    adj = np.full((80, 240, 3), 255, dtype=np.uint8)
+    cv2.putText(adj, "VBSHV-4x35", (12, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (185, 70, 20), 2)
+    corr = ocr.extract_colored_handwritten_correction(struck, adjacent_img=adj)
+    assert corr is not None
+    assert "35" in corr[0] and "50" not in corr[0]
+
+    # 2. Pure B&W numeric cell returns None from stamp suppressor
+    bw_num = np.full((60, 120, 3), 255, dtype=np.uint8)
+    cv2.putText(bw_num, "410", (22, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2)
+    assert ocr.refine_stamped_cell(bw_num, mode="numeric") is None
+
+    # 3. Black '410' overlaid by a translucent blue rubber-stamp ring (multiplicative ink blend) recovers 410
+    stamp_layer = np.full_like(bw_num, 255, dtype=np.uint8)
+    cv2.circle(stamp_layer, (60, 30), 26, (220, 120, 60), 2)
+    cv2.circle(stamp_layer, (60, 30), 20, (220, 120, 60), 2)
+    stamped = ((bw_num.astype(np.float32) * stamp_layer.astype(np.float32)) / 255.0).astype(np.uint8)
+    res = ocr.refine_stamped_cell(stamped, mode="numeric")
+    assert res is not None
+    assert parse_qty(res[0]) == 410
+
+
+def test_nightmare_summary_homoglyphs_centered_headings_and_pipe_qty():
+    """Homoglyph summary rows, centered mark headings, K-KM unit, and pipe-bordered qty parse cleanly."""
+    from smetchik.parsers import _is_summary_row
+
+    assert _is_summary_row("B TOM числе B стеснённых условиях") is True
+    assert _is_summary_row("Bcero позиций по разделу") is True
+    assert _is_summary_row("Монтаж кабеля в траншее") is False
+
+    assert normalize_unit("K-KM") == "компл"
+    assert normalize_unit("\\ шт") == "шт"
+    assert parse_qty("|4|") == 4
+    assert parse_qty("5|") == 5
+    assert parse_qty("/") is None
+
+    roles = {"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6}
+    rows = [
+        ParsedRow([_cell("Поз."), _cell("Наименование"), _cell("Марка"), _cell(""), _cell(""), _cell("Ед."), _cell("Кол.")]),
+        ParsedRow([_cell("1.1"), _cell("Шина медная"), _cell("ШМТ 30x4"), _cell(""), _cell(""), _cell("м.пог."), _cell("25**")]),
+        ParsedRow([_cell(""), _cell(""), _cell("ГОСТ Р 51321"), _cell(""), _cell(""), _cell(""), _cell("")]),
+        ParsedRow([_cell(""), _cell(""), _cell("2. КАБЕЛЬНЫЕ ЛИНИИ"), _cell(""), _cell(""), _cell(""), _cell("")]),
+        ParsedRow([_cell("2.1"), _cell("Кабель контрольный"), _cell("КВВГЭнг-LS"), _cell(""), _cell(""), _cell("100п.м"), _cell("3,5")]),
+        ParsedRow([_cell(""), _cell(""), _cell("4. БЛАГОУСТРОЙСТВО"), _cell("ТРАССЫ"), _cell(""), _cell(""), _cell("")]),
+        ParsedRow([_cell("4.1"), _cell("Рекультивация"), _cell("ГОСТ 17.5.3"), _cell(""), _cell(""), _cell("га"), _cell("0,18")]),
+    ]
+    mats, _ = parse_materials_table(rows, page_num=5, col_roles=roles, header_rows=1)
+    assert len(mats) == 3
+    assert mats[0]["mark"] == "ШМТ 30x4 ГОСТ Р 51321"
+    assert mats[0]["qty"] == 25
+    assert "КАБЕЛЬНЫЕ" not in mats[0]["mark"]
+    assert "БЛАГОУСТРОЙСТВО" not in mats[1]["mark"]
+
+
+def test_detect_tables_bridges_stamped_rows_with_extra_verticals():
+    """Table detector bridges 2 stamped rows (mr=0.60 and mr=0.80 with 3 extra verticals)."""
+    import numpy as np
+
+    h, w = 1000, 1400
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    xs = [120, 220, 620, 880, 1080, 1280]
+    ys = [180, 260, 340, 420, 500, 580, 660]  # 6 data/header bands
+    for y in ys:
+        img[y:y + 3, xs[0]:xs[-1] + 3] = 0
+    # Outer borders full height
+    for x in (xs[0], xs[-1]):
+        img[ys[0]:ys[-1] + 3, x:x + 3] = 0
+    # Internal verticals: full everywhere except missing col in row 3 (420..500)
+    for x in xs[1:-1]:
+        img[ys[0]:ys[3], x:x + 3] = 0
+        img[ys[4]:ys[-1] + 3, x:x + 3] = 0
+        if x != xs[3]:
+            img[ys[3]:ys[4], x:x + 3] = 0
+    # Stamp-like 3 short extra verticals inside row 4 (500..580)
+    for ex in (960, 1010, 1140):
+        img[ys[4] + 4:ys[5] - 4, ex:ex + 3] = 0
+
+    tables = detect_tables(img)
+    assert len(tables) == 1
+    assert tables[0].n_rows == 6, f"Expected 6 rows bridged past stamp, got {tables[0].n_rows}"
+
+
+def test_ocr_colored_strip_rejects_underscore_noise_and_uses_adjacent():
+    """Pure underscore/dash OCR noise from red strikethrough does not block adjacent cell correction."""
+    import cv2
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+
+    ocr = LocalOCREngine()
+    struck = np.full((90, 260, 3), 255, dtype=np.uint8)
+    cv2.putText(struck, "Hyperline SH-8", (10, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (25, 25, 25), 2)
+    # Red strikethrough leaving an underscore-like strip directly above text
+    cv2.line(struck, (10, 46), (225, 46), (30, 30, 200), 3)
+    cv2.line(struck, (35, 26), (170, 26), (30, 30, 200), 2)
+    adj = np.full((90, 260, 3), 255, dtype=np.uint8)
+    cv2.putText(adj, "REM-8-16A", (14, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 200), 2)
+
+    corr = ocr.extract_colored_handwritten_correction(struck, adjacent_img=adj)
+    assert corr is not None
+    assert "REM" in corr[0] and "16A" in corr[0]

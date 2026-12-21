@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-48%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)](#запуск-тестов)
 
 **Русский** | [English](README.en.md)
 
@@ -68,6 +68,22 @@ python -m venv .venv
 - После загрузки моделей папка `./models/` полностью автономна — интернет при запуске не нужен.
 
 ## Запуск
+
+### Графический интерфейс — Сметчик Studio (офлайн)
+
+Для визуальной сверки распознанных таблиц поверх страниц PDF, правки ячеек и выгрузки в Excel запустите локальное приложение **`run_studio.bat`** (Windows, в 1 клик) или кросс-платформенно:
+
+```bash
+# Linux/macOS:
+.venv/bin/python scripts/studio_app.py
+
+# Windows (PowerShell):
+.venv\Scripts\python scripts/studio_app.py
+```
+
+- **0 новых зависимостей** — сервер (`scripts/studio_app.py`) и экспорт в `.xlsx`/CSV (`scripts/xlsx_export.py`) написаны на чистом stdlib Python и работают строго локально на `127.0.0.1`.
+- **Возможности:** синхронный просмотр оверлеев PDF и таблиц, индикация подозрительных ячеек, встроенное редактирование с `Undo/Redo`, калькулятор цен, журнал ручных правок, светлая/тёмная тема и экспорт в нативный Excel (`.xlsx`) и CSV.
+- **Ядро не затронуто:** `solve.py`, `requirements.txt`, `requirements.lock` и эталонный `answer.json` работают в точности как прежде.
 
 ### В 1 клик (Windows, без командной строки)
 

@@ -713,3 +713,195 @@ class LocalOCREngine:
             if not unsafe_digit_change:
                 return (t6, s6)
         return (initial_text, initial_score)
+
+    def _pen_strength_and_mask(self, bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        s, v = hsv[:, :, 1], hsv[:, :, 2]
+        b = bgr[:, :, 0].astype(np.int16)
+        g = bgr[:, :, 1].astype(np.int16)
+        r = bgr[:, :, 2].astype(np.int16)
+        blue_str = np.clip(b - np.maximum(r, g - 15), 0, 255).astype(np.uint8)
+        red_str = np.clip(r - np.maximum(b, g + 10), 0, 255).astype(np.uint8)
+        pen_str = np.maximum(blue_str, red_str)
+        pen_mask = (s >= 42) & (v <= 225) & (pen_str >= 20)
+        return pen_str, pen_mask, s
+
+    def _ocr_colored_strip(self, strip_bgr: np.ndarray, scale: float = 2.5) -> tuple[str, float] | None:
+        if strip_bgr is None or strip_bgr.size == 0:
+            return None
+        pen_str, _pen_mask, s = self._pen_strength_and_mask(strip_bgr)
+        inv = np.clip(255.0 - pen_str.astype(np.float32) * 3.5, 0, 255).astype(np.uint8)
+        inv[s < 30] = 255
+        ys, xs = np.where(inv < 210)
+        if len(ys) < 40:
+            return None
+        y1, y2 = max(0, int(ys.min()) - 2), min(inv.shape[0], int(ys.max()) + 3)
+        x1, x2 = max(0, int(xs.min()) - 2), min(inv.shape[1], int(xs.max()) + 3)
+        if (x2 - x1) < 12 or (y2 - y1) < 8:
+            return None
+        sub = inv[y1:y2, x1:x2]
+        up = cv2.resize(sub, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        up = _pad_white(up, 16)
+        up_bgr = cv2.cvtColor(up, cv2.COLOR_GRAY2BGR)
+
+        def _clean_strip_txt(val: str) -> str:
+            return re.sub(r"^[\-–—_•·\s]+|[\-–—_•·\s]+$", "", val or "").strip()
+
+        def _has_alnum(val: str) -> bool:
+            return sum(ch.isalnum() for ch in val) >= 2
+
+        t5, s5 = self.recognize_line(up_bgr)
+        t5 = _clean_strip_txt(t5)
+        t6, s6 = "", 0.0
+        if self._mark_rec is not None:
+            r6 = self._mark_rec(TextRecInput(img=[up_bgr]))
+            if r6 is not None and r6.txts:
+                t6 = _clean_strip_txt(str(r6.txts[0]))
+                s6 = float(r6.scores[0])
+
+        cands: list[tuple[str, float]] = []
+        if len(t6) >= 3 and _has_alnum(t6) and s6 >= 0.65 and s6 >= s5 - 0.08:
+            return (t6, s6)
+        if len(t5) >= 3 and _has_alnum(t5) and s5 >= 0.60:
+            cands.append((t5, s5))
+        if len(t6) >= 3 and _has_alnum(t6) and s6 >= 0.60:
+            cands.append((t6, s6))
+        if not cands:
+            return None
+        return max(cands, key=lambda kv: kv[1])
+
+    def extract_colored_handwritten_correction(
+        self,
+        cell_img: np.ndarray,
+        adjacent_img: np.ndarray | None = None,
+        top_extra: int = 0,
+    ) -> tuple[str, float] | None:
+        """Separate blue/red handwritten correction when printed black mark text is struck through.
+
+        Returns ``None`` immediately on grayscale / B&W scans (zero impact on standard PDFs).
+        """
+        if cell_img is None or cell_img.size == 0:
+            return None
+        bgr = _ensure_bgr(cell_img)
+        h, w = bgr.shape[:2]
+        if h < 12 or w < 24:
+            return None
+        _pen_str, pen_mask, s = self._pen_strength_and_mask(bgr)
+        if int(pen_mask.sum()) < 80:
+            return None
+
+        v = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 2]
+        black_mask = (v <= 150) & (s < 40)
+        y_start = min(top_extra + 3, max(0, h - 1))
+        bk_rows = np.where(black_mask[y_start:].sum(axis=1) >= max(12, int(w * 0.05)))[0] + y_start
+        if len(bk_rows) < 4:
+            return None
+        bk_y1, bk_y2 = int(bk_rows.min()), int(bk_rows.max())
+
+        kh = max(22, int(w * 0.22))
+        h_line = cv2.morphologyEx(
+            pen_mask.astype(np.uint8) * 255,
+            cv2.MORPH_OPEN,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (kh, 2)),
+        )
+        has_h_strike = int((h_line[max(0, bk_y1 - 2):min(h, bk_y2 + 3)] > 0).sum()) >= kh
+        band_pen = pen_mask[bk_y1:bk_y2 + 1, :]
+        band_pen_rows = band_pen.sum(axis=1)
+        overlap_rows = int((band_pen_rows >= 10).sum())
+        peak_overlap = int(band_pen_rows.max()) if len(band_pen_rows) else 0
+        band_pen_px = int(band_pen.sum())
+        band_pen_cols = np.where(band_pen.any(axis=0))[0]
+        pen_x_span = int(band_pen_cols[-1] - band_pen_cols[0]) if len(band_pen_cols) >= 2 else 0
+        has_diag_strike = (
+            overlap_rows >= max(6, int((bk_y2 - bk_y1 + 1) * 0.45))
+            and band_pen_px >= 180
+            and pen_x_span >= max(28, int(w * 0.20))
+        )
+        is_struck = (
+            has_h_strike
+            or has_diag_strike
+            or (overlap_rows >= 4 and peak_overlap >= max(35, int(w * 0.16)))
+        )
+        if not is_struck:
+            return None
+
+        above_mask = pen_mask[:bk_y1, :]
+        below_mask = pen_mask[bk_y2 + 1:, :]
+        above_px = int(above_mask.sum())
+        below_px = int(below_mask.sum())
+        if max(above_px, below_px) >= 120:
+            strip = bgr[:bk_y1, :] if above_px >= below_px else bgr[bk_y2 + 1:, :]
+            res = self._ocr_colored_strip(strip, scale=2.5)
+            if res is not None:
+                return res
+
+        if adjacent_img is not None and adjacent_img.size > 0:
+            adj_bgr = _ensure_bgr(adjacent_img)
+            _adj_str, adj_pen_mask, adj_s = self._pen_strength_and_mask(adj_bgr)
+            adj_pen_px = int(adj_pen_mask.sum())
+            if adj_pen_px >= 120:
+                adj_v = cv2.cvtColor(adj_bgr, cv2.COLOR_BGR2HSV)[:, :, 2]
+                adj_black_px = int(((adj_v <= 150) & (adj_s < 40)).sum())
+                if adj_black_px < adj_pen_px * 0.8:
+                    res = self._ocr_colored_strip(adj_bgr, scale=2.5)
+                    if res is not None and res[1] >= 0.70:
+                        return res
+        return None
+
+    def refine_stamped_cell(self, cell_img: np.ndarray, mode: str) -> tuple[str, float] | None:
+        """Suppress overlapping blue/red rubber-stamp ink to recover black printed unit/numeric text.
+
+        Returns ``None`` immediately on grayscale / B&W cells (zero impact on clean scans).
+        """
+        if cell_img is None or cell_img.size == 0 or mode not in ("unit", "numeric"):
+            return None
+        inner = _trim_cell_borders(cell_img, margin=4)
+        if inner.size == 0:
+            return None
+        bgr = _ensure_bgr(inner)
+        h, w = bgr.shape[:2]
+        if h < 12 or w < 12:
+            return None
+
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        s = hsv[:, :, 1]
+        b = bgr[:, :, 0].astype(np.int16)
+        r = bgr[:, :, 2].astype(np.int16)
+        blue_diff = b - r
+        red_diff = r - b
+        blue_mask = (s >= 35) & (blue_diff >= 18) & (b >= 75)
+        red_mask = (s >= 35) & (red_diff >= 18) & (r >= 75)
+        blue_px = int(blue_mask.sum())
+        red_px = int(red_mask.sum())
+        if max(blue_px, red_px) < 120:
+            return None
+
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        if blue_px >= red_px:
+            clean = np.maximum(gray, bgr[:, :, 2]).copy()
+            clean[blue_mask] = 255
+            clean[(s >= 28) & (blue_diff >= 12) & (r >= 95)] = 255
+        else:
+            clean = np.maximum(gray, bgr[:, :, 0]).copy()
+            clean[red_mask] = 255
+            clean[(s >= 28) & (red_diff >= 12) & (b >= 95)] = 255
+
+        up = cv2.resize(clean, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+        boxes = self.detect_and_recognize(cv2.cvtColor(up, cv2.COLOR_GRAY2BGR), pad=16)
+        if boxes:
+            txt = " ".join(bx.text for bx in boxes).strip()
+            score = float(np.mean([bx.score for bx in boxes]))
+            if txt:
+                return (txt, score)
+
+        bbox = _tight_ink_bbox(clean, thresh=165)
+        if bbox is not None:
+            x1, y1, x2, y2 = bbox
+            bw, bh = x2 - x1, y2 - y1
+            if bw >= 2 and bh >= 4:
+                sub = clean[y1:y2, x1:x2]
+                up_tight = _pad_white(_upscale_to_min_h(sub, target_h=56, max_scale=4.0), 14)
+                t_line, s_line = self.recognize_line(cv2.cvtColor(up_tight, cv2.COLOR_GRAY2BGR))
+                if t_line and s_line >= 0.35:
+                    return (t_line, s_line)
+        return None

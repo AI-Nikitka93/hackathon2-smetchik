@@ -189,6 +189,29 @@ def estimate_skew_angle(bgr: np.ndarray, max_abs_deg: float = 5.0) -> float:
     return max(-max_abs_deg, min(max_abs_deg, best))
 
 
+def estimate_hough_skew_angle(bgr: np.ndarray, max_abs_deg: float = 12.0) -> float:
+    """Estimate larger skew angles (up to +/-12 deg) from dominant horizontal grid lines."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    h, w = gray.shape
+    edges = cv2.Canny(gray, 50, 150)
+    min_len = max(100, int(w * 0.08))
+    lines = cv2.HoughLinesP(edges, 1, np.pi / 180.0, threshold=90, minLineLength=min_len, maxLineGap=12)
+    if lines is None:
+        return 0.0
+    angs: list[float] = []
+    for row in lines.reshape(-1, 4):
+        x1, y1, x2, y2 = row
+        ang = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
+        if -max_abs_deg < ang < max_abs_deg:
+            angs.append(ang)
+    if len(angs) < 8:
+        return 0.0
+    p25, med, p75 = np.percentile(angs, [25, 50, 75])
+    if float(p75 - p25) > 4.0:
+        return 0.0
+    return float(med) if abs(float(med)) >= 1.2 else 0.0
+
+
 def deskew_image(bgr: np.ndarray, angle_deg: float) -> np.ndarray:
     if abs(angle_deg) < 0.08:
         return bgr

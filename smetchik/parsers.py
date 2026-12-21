@@ -123,7 +123,7 @@ def normalize_unit(raw: str) -> str:
     """Canonicalize Russian engineering measurement units."""
     if not raw:
         return ""
-    s = raw.strip()
+    s = raw.strip().strip("|\\").strip()
     # Replace unicode superscripts & delta/lookalikes
     s = s.replace("²", "2").replace("³", "3").replace("⁰", "0").replace("¹", "1")
     s = s.replace("δ", "б").replace("Δ", "А").replace("β", "в").replace("α", "а")
@@ -153,10 +153,20 @@ def normalize_unit(raw: str) -> str:
         return "стр.дл"
     if re.fullmatch(r"[уy]ч[аa][сc][тm][оo][кk]", low):
         return "участок"
-    if re.fullmatch(r"[шuwщ][тm]", low):
+    if re.fullmatch(r"[шuwщ][тtm]", low):
         return "шт"
+    if re.fullmatch(r"[кk]-?[кk][тtm]", low):
+        return "компл"
     if re.fullmatch(r"[кk][г2g]", low):
         return "кг"
+    if re.fullmatch(r"[гr][аa]", low):
+        return "га"
+    if re.fullmatch(r"[пn]\.?[мm]|[pр]\.[мm]", low):
+        return "п.м"
+    if re.fullmatch(r"100[пn]\.?[мm]", low):
+        return "100п.м"
+    if re.fullmatch(r"[бв6bδ][уy][хx][тm][аa]?", low):
+        return "бухта"
     if re.fullmatch(r"[мm][2²]+", low):
         return "м2"
     if re.fullmatch(r"[мm][3³вз]+", low):
@@ -203,24 +213,48 @@ def _clean_number_str(s: str) -> str:
     return s
 
 
+_FOREMAN_MARK_RE = re.compile(r"[✓✔√*•·]+")
+_FOREMAN_NOTE_RE = re.compile(
+    r"(?:ok|ок|да|верно|утв\.?|про[вб]ер\w*|уточн\w*|прин\w*)[.!?,]*",
+    re.IGNORECASE,
+)
+
+
 def parse_qty(raw: str) -> int | float | None:
     """Parse a single quantity string. Returns None for blanks, dashes, or <= 0."""
     if not raw:
         return None
-    s = _clean_number_str(raw)
+    raw_clean = raw.strip().strip("|\\").strip()
+    if not raw_clean:
+        return None
+    s = _clean_number_str(raw_clean)
     if not s or re.fullmatch(r"-+", s):
         return None
     # Strip trailing OCR punctuation / GOST footnote asterisks (e.g. '4.' -> '4', '10*' -> '10')
     s = s.replace(",", ".").rstrip("*.")
     m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
     if not m:
-        return None
+        # Fallback: strip strictly leading/trailing foreman approval marks ('16,5 OK', '√ 2,18 OK', '124 проверено')
+        toks = raw_clean.split()
+        while toks and (_FOREMAN_MARK_RE.fullmatch(toks[0]) or _FOREMAN_NOTE_RE.fullmatch(toks[0])):
+            toks.pop(0)
+        while toks and (_FOREMAN_MARK_RE.fullmatch(toks[-1]) or _FOREMAN_NOTE_RE.fullmatch(toks[-1])):
+            toks.pop()
+        if not toks:
+            return None
+        s2 = _clean_number_str(" ".join(toks))
+        if not s2 or re.fullmatch(r"-+", s2):
+            return None
+        s2 = s2.replace(",", ".").rstrip("*.")
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)", s2)
+        if not m:
+            return None
     val = float(m.group(1))
     if val <= 0:
         return None
     if abs(val - round(val)) < 1e-9:
         return int(round(val))
-    return val
+    return round(val, 6)
 
 
 def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | float]]:
@@ -408,8 +442,25 @@ def _is_dash_prefixed(text: str) -> tuple[bool, str]:
     return False, t
 
 
+_SUMMARY_HOMOGLYPHS = str.maketrans({
+    "a": "а",
+    "b": "в",
+    "c": "с",
+    "e": "е",
+    "h": "н",
+    "k": "к",
+    "m": "м",
+    "o": "о",
+    "p": "р",
+    "r": "г",
+    "t": "т",
+    "x": "х",
+    "y": "у",
+})
+
+
 def _is_summary_row(name: str) -> bool:
-    t = (name or "").strip().lower().replace("ё", "е")
+    t = (name or "").strip().lower().replace("ё", "е").translate(_SUMMARY_HOMOGLYPHS)
     if not t:
         return False
     return bool(re.match(r"^(?:итого|всего|в\s+том\s+числе|в\s+т\.?\s*ч\.?)(?:\b|[\s:.,])", t))
@@ -439,6 +490,24 @@ def _is_required_materials_header(text: str) -> bool:
         or re.search(r"потребност\w*\s+в\s+материал", low)
         or re.search(r"расход\s+материал", low)
     )
+
+
+def _is_centered_mark_section_heading(mark: str) -> bool:
+    """Detect full-width centered GOST section headings whose text landed in the mark column."""
+    t = (mark or "").strip()
+    if not t:
+        return False
+    if re.search(r"(?:гост|ту|ост|din|iso|iec|ip\d|\d{3,})", t, re.IGNORECASE):
+        return False
+    if re.match(r"^(?:\d+\.\s+|раздел\s+\d+)[А-ЯЁ\s\-]{4,}$", t):
+        return True
+    if any(ch.isdigit() or ch in "/\\" for ch in t):
+        return False
+    if re.search(r"[A-Za-z]", t):
+        return False
+    cyr_letters = [ch for ch in t if "А" <= ch <= "Я" or "а" <= ch <= "я" or ch in ("Ё", "ё")]
+    words = [w for w in re.split(r"\s+", t) if len(w) >= 2]
+    return len(cyr_letters) >= 8 and _uppercase_ratio(t) >= 0.85 and len(words) >= 2
 
 
 def _is_section_heading_materials(
@@ -488,6 +557,16 @@ def _is_pos_like(s: str) -> bool:
 # Dynamic column role mapping
 # ---------------------------------------------------------------------------
 
+_HDR_HOMOGLYPHS = str.maketrans({
+    "a": "а", "b": "в", "c": "с", "e": "е", "h": "н", "k": "к",
+    "m": "м", "o": "о", "p": "р", "t": "т", "x": "х", "y": "у",
+})
+
+
+def _norm_header_cyr(text: str) -> str:
+    return text.lower().replace("ё", "е").translate(_HDR_HOMOGLYPHS)
+
+
 def _assign_default(roles: dict[str, int], key: str, idx: int, n_cols: int) -> None:
     if key not in roles and 0 <= idx < n_cols and idx not in roles.values():
         roles[key] = idx
@@ -502,14 +581,22 @@ def map_materials_columns(header_rows: list[list[str]], n_cols: int) -> dict[str
 
     roles: dict[str, int] = {}
     for c, txt in enumerate(combined):
-        t = txt.strip()
-        if "pos" not in roles and re.search(r"\bп[оo]з|п_?з|\bп_?3\b", t):
+        t_raw = txt.strip()
+        t = _norm_header_cyr(t_raw)
+        if "pos" not in roles and re.search(r"\bп[оo0][з3]|п_?з|\bп_?3\b", t):
             roles["pos"] = c
         elif "name" not in roles and re.search(r"наименов|характер", t):
             roles["name"] = c
         elif "mark" not in roles and re.search(r"марк|тип,|обознач|документ|опросн", t):
             roles["mark"] = c
-        elif "unit" not in roles and re.search(r"един|ед\.?\s*[иu][з3]м|\bизме|\bu3me|\bед\b", t):
+        elif (
+            "unit" not in roles
+            and not re.search(r"масс|вес", t)
+            and (
+                re.search(r"един|ед\.?\s*[иu][з3]м|\bизме|\bед\b", t)
+                or re.search(r"\b[еe][дd]\.?\s*[иu][з3][мm]|\bu3me", t_raw)
+            )
+        ):
             roles["unit"] = c
         elif "qty" not in roles and re.search(r"колич|(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])|честв|коли-", t):
             roles["qty"] = c
@@ -545,12 +632,17 @@ def map_works_columns(header_rows: list[list[str]], n_cols: int) -> dict[str, in
 
     roles: dict[str, int] = {}
     for c, txt in enumerate(combined):
-        t = txt.strip()
-        if "num" not in roles and re.search(r"№|п\.?п|п/п|n/n|n\.n|non|\bnn\b", t):
+        t_raw = txt.strip()
+        t = _norm_header_cyr(t_raw)
+        if "num" not in roles and re.search(r"№|п\.?п|п/п|n/n|n\.n|non|\bnn\b", t_raw):
             roles["num"] = c
         elif "name" not in roles and re.search(r"наименов|вид\w*\s+ра[бд]от|описан", t):
             roles["name"] = c
-        elif "unit" not in roles and re.search(r"\b(?:ед|ed)\.?\s*|изм|u3m", t):
+        elif (
+            "unit" not in roles
+            and not re.search(r"масс|вес", t)
+            and (re.search(r"\bед\.?\s*|изм", t) or "u3m" in t_raw or re.search(r"\b[еe][дd]\.?\s*[иu][з3][мm]", t_raw))
+        ):
             roles["unit"] = c
         elif "qty" not in roles and re.search(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])|об[ъь]?ем|колич", t):
             roles["qty"] = c
@@ -637,6 +729,17 @@ def parse_materials_table(
         # Exclude GOST section headings (empty pos always skipped even with stray unit/qty;
         # integer/alnum pos skipped unless row actually carries a valid unit + positive qty).
         if _is_section_heading_materials(raw_name, raw_pos, c_name.alignment, has_unit_and_qty=bool(pairs)):
+            last_item = None
+            last_items = []
+            continue
+        if (
+            not raw_pos
+            and not raw_name
+            and not valid_u
+            and not pairs
+            and raw_mark
+            and _is_centered_mark_section_heading(raw_mark)
+        ):
             last_item = None
             last_items = []
             continue
