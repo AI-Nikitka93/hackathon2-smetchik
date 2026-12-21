@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -297,12 +298,12 @@ def _kill_proc_tree(proc: subprocess.Popen[str] | None) -> None:
 
 
 def _count_pdf_pages(pdf_path: Path) -> int:
-    import pymupdf
+    root_str = str(ROOT_DIR)
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
+    from smetchik.pdf_loader import validate_pdf_file
 
-    with pymupdf.open(str(pdf_path)) as doc:
-        if doc.is_encrypted:
-            raise ValueError("PDF защищён паролем (encrypted)")
-        return int(doc.page_count)
+    return validate_pdf_file(pdf_path)
 
 
 def _sanitize_doc_name(raw_name: str | None, default: str) -> str:
@@ -613,8 +614,15 @@ class StudioContext:
                     errors="replace",
                     bufsize=1,
                 )
-                with job.lock:
-                    job.proc = proc
+                with self.lock:
+                    if self.stopping:
+                        _kill_proc_tree(proc)
+                        with job.lock:
+                            job.status = "error"
+                            job.error = "Остановлено"
+                        return
+                    with job.lock:
+                        job.proc = proc
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
                     line = raw_line.rstrip("\r\n")
@@ -690,6 +698,7 @@ class StudioContext:
 def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
     class StudioHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 30
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return  # keep console clean
@@ -825,6 +834,10 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
             self._send_json(404, {"error": "Not found"})
 
         def _read_body(self, max_bytes: int) -> bytes | None:
+            if (self.headers.get("Transfer-Encoding") or "").strip():
+                self.close_connection = True
+                self._send_json(400, {"error": "Transfer-Encoding is not supported; send Content-Length"})
+                return None
             raw_len = self.headers.get("Content-Length")
             if raw_len is None:
                 return b""
@@ -837,6 +850,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 self._send_json(400, {"error": "Invalid Content-Length"})
                 return None
             if length > max_bytes:
+                self.close_connection = True
                 self._send_json(413, {"error": f"Payload exceeds {max_bytes // (1024 * 1024)} MiB limit"})
                 return None
             buf = bytearray()
@@ -1018,6 +1032,11 @@ def main(argv: list[str] | None = None) -> int:
 
     server = ThreadingHTTPServer((args.host, args.port), _make_handler(ctx))
     server.daemon_threads = True
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(
+            signal.SIGTERM,
+            lambda _signum, _frame: threading.Thread(target=server.shutdown, daemon=True).start(),
+        )
     ctx.port = server.server_address[1]
     url = f"http://{args.host}:{ctx.port}/?token={token}"
 

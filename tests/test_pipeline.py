@@ -1447,3 +1447,57 @@ def test_normalize_unit_greek_kappa_ynak_glued_qty_and_border_clean():
     mats, _ = parse_materials_table(pipe_rows, page_num=1, col_roles=roles, header_rows=0)
     assert len(mats) == 1
     assert mats[0]["pos"] == "1.1" and mats[0]["unit"] == "шт" and mats[0]["qty"] == 4
+
+
+def test_pdf_loader_uint16_png_validate_trunc_and_debug_manifest_on_error(tmp_path: Path, monkeypatch):
+    """16-bit PNG decodes as uint8, validate_pdf_file rejects truncated PDF, .smetchik_debug writes on abort."""
+    import cv2
+    import numpy as np
+    import pymupdf as fitz
+    import pytest
+    import smetchik.pipeline as pl
+    from smetchik.pdf_loader import iter_pdf_pages, validate_pdf_file
+
+    # 1. 16-bit grayscale PNG embedded natively in PDF
+    arr16 = np.full((80, 120), 65535, dtype=np.uint16)
+    ok, png16 = cv2.imencode(".png", arr16)
+    assert ok
+    pdf16 = tmp_path / "u16.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=120, height=80)
+    p.insert_image(fitz.Rect(0, 0, 120, 80), stream=png16.tobytes())
+    doc.save(str(pdf16))
+    doc.close()
+    loaded = list(iter_pdf_pages(pdf16))
+    assert len(loaded) == 1 and loaded[0].image.dtype == np.uint8 and int(loaded[0].image.mean()) == 255
+
+    # 2. Truncated PDF rejected by shared validate_pdf_file
+    raw = pdf16.read_bytes()
+    trunc = tmp_path / "trunc.pdf"
+    trunc.write_bytes(raw[: len(raw) // 3])
+    with pytest.raises(ValueError):
+        validate_pdf_file(trunc)
+
+    # 3. Debug manifest .smetchik_debug written in finally even when pipeline aborts mid-run
+    dbg = tmp_path / "dbg_abort"
+    dbg.mkdir()
+    orig_write = pl._record_debug_text if hasattr(pl, "_record_debug_text") else None
+    assert orig_write is None
+
+    from generate_synthetic_pdfs import generate_synthetic_project
+
+    sample = tmp_path / "sample.pdf"
+    generate_synthetic_project(sample, noisy=False)
+    calls = {"n": 0}
+    real_prep = pl.preprocess_page
+
+    def _boom_on_page3(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            raise RuntimeError("simulated abort")
+        return real_prep(*args, **kwargs)
+
+    monkeypatch.setattr(pl, "preprocess_page", _boom_on_page3)
+    with pytest.raises(RuntimeError, match="simulated abort"):
+        pl.run_pipeline(sample, debug_dir=dbg)
+    assert (dbg / ".smetchik_debug").is_file()

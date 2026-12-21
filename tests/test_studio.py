@@ -345,6 +345,25 @@ def test_studio_server_security_demo_and_exports(tmp_path):
         import pytest
         with pytest.raises(ValueError):
             ctx.create_job("bad.exe", b"123", input_ext=".exe")
+
+        # 13. Truncated PDF upload & Transfer-Encoding: chunked rejected with 400
+        sp_raw = sample_pdf.read_bytes()
+        assert req(
+            "POST",
+            "/api/upload",
+            body=sp_raw[: len(sp_raw) // 3],
+            headers={"X-Studio-Token": token, "X-File-Name": urllib.parse.quote("trunc.pdf")},
+        )[0] == 400
+        assert req(
+            "POST",
+            "/api/upload",
+            body=b"5\r\nhello\r\n0\r\n\r\n",
+            headers={
+                "X-Studio-Token": token,
+                "X-File-Name": urllib.parse.quote("chunk.pdf"),
+                "Transfer-Encoding": "chunked",
+            },
+        )[0] == 400
     finally:
         server.shutdown()
         server.server_close()
@@ -446,3 +465,14 @@ def test_scan_unresolved_rows_handles_reserve_dash_works_materials_and_exact_ded
         ("materials", 1, "3", "Патч-панель"),
         ("works", 2, "", "Монтаж муфты"),
     ]
+
+
+def test_xlsx_export_formula_escape_leading_ws_and_mixed_page_types():
+    assert xlsx_export._safe_text("\n=SUM(A1)").startswith("'")
+    assert xlsx_export._safe_text(" =1+1").startswith("'")
+    assert xlsx_export._safe_text("\t@cmd").startswith("'")
+    agg = xlsx_export._aggregate_materials([
+        {"page": 1, "name": "Кабель", "mark": "M1", "unit": "м", "qty": 5},
+        {"page": "2", "name": "Кабель", "mark": "M1", "unit": "м", "qty": 3},
+    ])
+    assert len(agg) == 1 and agg[0]["qty"] == 8.0 and agg[0]["pages"] == "1, 2"

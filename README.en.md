@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
-[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen)](#running-tests)
+[![Tests](https://img.shields.io/badge/tests-76%20passed-brightgreen)](#running-tests)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#development)
 
 [Русский](README.md) | **English**
@@ -72,7 +72,7 @@ Optional:
 
 ### Desktop Workbench — Smetchik Studio (Offline)
 
-For side-by-side verification of detected table overlays on PDF pages, inline cell editing, and Excel export, launch **`run_studio.bat`** (Windows 1-click) or run:
+For side-by-side verification of detected table overlays on PDF/image pages, inline cell editing, and Excel export, launch **`run_studio.bat`** (Windows; requires `.venv` — run `run_smetchik.bat` once first) or run:
 
 ```bash
 # Linux/macOS:
@@ -83,8 +83,8 @@ For side-by-side verification of detected table overlays on PDF pages, inline ce
 ```
 
 - **Zero extra dependencies** — both the local server (`scripts/studio_app.py`) and native `.xlsx`/CSV exporter (`scripts/xlsx_export.py`) use pure Python stdlib and bind strictly to `127.0.0.1`.
-- **Features:** synchronized PDF overlays & tables, anomaly markers, inline editing with `Undo/Redo`, unit-price calculator, manual edit audit log, light/dark theme toggle, and native Excel (`.xlsx`) / CSV export.
-- **Core untouched:** `solve.py`, `requirements.txt`, `requirements.lock`, and reference `answer.json` remain unchanged and fully compatible with automated judging.
+- **Features:** single PDF or image upload (`.png/.jpg/.jpeg/.webp/.bmp/.tif/.tiff`), multi-image batch upload (up to `200` sheets / `150 MiB` with `--independent-pages` isolation), **"Требуют ввода"** review tab for rows with unreadable quantities (excluded from automatic `answer.json` unless manually entered), synchronized overlays & tables, anomaly markers, inline editing with `Undo/Redo`, unit-price calculator, manual edit audit log, light/dark theme toggle, and native Excel (`.xlsx`) / CSV export.
+- **Reference output preserved:** Studio spawns `solve.py` in a separate process and leaves the contest PDF `answer.json` byte-for-byte identical.
 
 ### 1-Click Launch (Windows, no terminal required)
 
@@ -111,7 +111,8 @@ Flags:
 - `--threads <N>` — ONNX Runtime and BLAS/OMP thread count (`>= 1`, default: `1` for strict determinism);
 - `--dpi <N>` — fallback render DPI for vector/rotated PDF pages (`50..600`, default: `250`);
 - `--use-tesseract` — enable optional Tesseract OCR fallback (off by default);
-- `--debug-dir <path>` — writes Unicode-safe PNG table-grid overlays, extracted cell JSONs, and page summary; cleans prior artifacts **only** if listed in the `.smetchik_debug` manifest (never deletes unrelated files);
+- `--independent-pages` — process each sheet independently (no cross-page state carry-over or document-wide mark consensus; useful for unrelated image batches);
+- `--debug-dir <path>` — writes Unicode-safe PNG table-grid overlays, extracted cell JSONs, and page summary; cleans prior artifacts **only** if listed in the `.smetchik_debug` manifest (written in `finally` even if aborted);
 - `-v` — verbose per-page progress log (also prints full traceback on error);
 - `--version` — print version (`smetchik 1.0.0`).
 
@@ -152,7 +153,7 @@ Flags:
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Expected: **`74 passed`** (exit code `0`).
+Expected: **`76 passed`** (exit code `0`).
 
 ## Performance & Resources
 

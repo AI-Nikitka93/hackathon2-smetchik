@@ -25,7 +25,8 @@ def _safe_text(value: Any) -> str:
     if value is None:
         return ""
     s = _strip_xml_illegal(str(value))
-    if s and s[0] in _FORMULA_INJECTION_PREFIXES:
+    stripped = s.lstrip(" \t\r\n")
+    if (s and s[0] in _FORMULA_INJECTION_PREFIXES) or (stripped and stripped[0] in _FORMULA_INJECTION_PREFIXES):
         return "'" + s
     return s
 
@@ -196,7 +197,13 @@ def _aggregate_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]
                 "unit": g["unit"],
                 "qty": round(g["qty"], 6),
                 "price": round(avg_price, 2) if avg_price is not None else None,
-                "pages": ", ".join(str(p) for p in sorted(g["pages"])),
+                "pages": ", ".join(
+                    str(p)
+                    for p in sorted(
+                        g["pages"],
+                        key=lambda p: (0, int(p), "") if isinstance(p, int) or (isinstance(p, str) and p.isdigit()) else (1, 0, str(p)),
+                    )
+                ),
                 "count": g["count"],
             }
         )

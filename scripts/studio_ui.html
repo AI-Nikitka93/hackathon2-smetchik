@@ -619,6 +619,8 @@
   .thumb-tag.materials { background: var(--ok); }
   .thumb-tag.works { background: var(--accent-btn); }
   .thumb-tag.ignore { background: var(--err); }
+  html[data-theme="dark"] .thumb-tag { color: hsl(218, 24%, 9%); }
+  html[data-theme="dark"] .thumb-tag.works { color: #FFFFFF; }
   .thumb-num {
     position: absolute;
     left: 2px;
@@ -1759,10 +1761,7 @@
         });
         const data = await resp.json();
         if (!resp.ok) {
-          state.status = "error";
-          el.pipelineStatusText.textContent = data.error || "Ошибка загрузки";
-          el.pipelineStatusText.classList.add("p-status-err");
-          showToast(data.error || "Ошибка загрузки PDF", true);
+          failJob(data.error || "Ошибка загрузки PDF");
           return;
         }
         state.jobId = data.job_id;
@@ -1770,7 +1769,7 @@
         renderPipeline();
         startPolling();
       } catch (err) {
-        showToast(`Сетевая ошибка localhost: ${err.message}`, true);
+        failJob(`Сетевая ошибка localhost: ${err.message}`);
       }
       return;
     }
@@ -1792,10 +1791,7 @@
         });
         const data = await resp.json();
         if (!resp.ok) {
-          state.status = "error";
-          el.pipelineStatusText.textContent = data.error || "Ошибка загрузки";
-          el.pipelineStatusText.classList.add("p-status-err");
-          showToast(data.error || "Ошибка загрузки изображения", true);
+          failJob(data.error || "Ошибка загрузки изображения");
           return;
         }
         state.jobId = data.job_id;
@@ -1803,7 +1799,7 @@
         renderPipeline();
         startPolling();
       } catch (err) {
-        showToast(`Сетевая ошибка localhost: ${err.message}`, true);
+        failJob(`Сетевая ошибка localhost: ${err.message}`);
       }
       return;
     }
@@ -1831,10 +1827,7 @@
       });
       const data = await resp.json();
       if (!resp.ok) {
-        state.status = "error";
-        el.pipelineStatusText.textContent = data.error || "Ошибка загрузки пачки фото";
-        el.pipelineStatusText.classList.add("p-status-err");
-        showToast(data.error || "Ошибка загрузки пачки фото", true);
+        failJob(data.error || "Ошибка загрузки пачки фото");
         return;
       }
       state.jobId = data.job_id;
@@ -1842,8 +1835,19 @@
       renderPipeline();
       startPolling();
     } catch (err) {
-      showToast(`Сетевая ошибка localhost: ${err.message}`, true);
+      failJob(`Сетевая ошибка localhost: ${err.message}`);
     }
+  }
+
+  function failJob(msg) {
+    clearInterval(state.pollTimer);
+    clearInterval(state.tickTimer);
+    state.status = "error";
+    el.pipelineStatusText.textContent = `Ошибка: ${msg}`;
+    el.pipelineStatusText.classList.add("p-status-err");
+    showToast(msg, true);
+    renderPipeline();
+    renderGrid();
   }
 
   function resetForJob(name) {
@@ -1903,11 +1907,19 @@
 
   function startPolling() {
     clearInterval(state.pollTimer);
+    let pollErrors = 0;
     const poll = async () => {
       if (!state.jobId) return;
       try {
         const resp = await apiFetch(`/api/jobs/${encodeURIComponent(state.jobId)}/status`);
-        if (!resp.ok) return;
+        if (!resp.ok) {
+          pollErrors++;
+          if (pollErrors >= 3) {
+            failJob("Локальный сервер вернул ошибку при проверке статуса");
+          }
+          return;
+        }
+        pollErrors = 0;
         const data = await resp.json();
         state.totalPages = data.total_pages || state.totalPages;
         state.events = data.events || [];
@@ -1960,8 +1972,11 @@
             renderScan(true);
           }
         }
-      } catch (_e) {
-        // transient poll error ignored
+      } catch (err) {
+        pollErrors++;
+        if (pollErrors >= 3) {
+          failJob(`Потеряна связь с локальным сервером: ${err.message}`);
+        }
       }
     };
     poll();

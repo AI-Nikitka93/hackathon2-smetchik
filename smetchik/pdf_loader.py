@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+import io
 import math
 from pathlib import Path
 
@@ -75,6 +76,57 @@ class LoadedPage:
     source: str  # "native" or "rendered"
 
 
+def _open_validated_pdf(path: Path, max_pages: int = MAX_PAGES) -> fitz.Document:
+    """Validate %PDF- header, truncation warnings, encryption, and page bounds before returning open Document."""
+    with path.open("rb") as fh:
+        head = fh.read(1024)
+        fh.seek(0, 2)
+        fsize = fh.tell()
+        if fsize > 2048:
+            fh.seek(fsize - 2048)
+        else:
+            fh.seek(0)
+        tail = fh.read(2048)
+    if b"%PDF-" not in head:
+        raise ValueError(f"Unsupported or invalid PDF file (missing %PDF- header): {path}")
+    has_eof = b"%%EOF" in tail
+
+    fitz.TOOLS.mupdf_warnings(reset=True)
+    doc = fitz.open(str(path), filetype="pdf")
+    try:
+        if doc.is_encrypted:
+            raise ValueError(f"PDF is encrypted / password-protected: {path}")
+        open_warn = fitz.TOOLS.mupdf_warnings(reset=True).lower()
+        if not has_eof and (
+            "cannot find startxref" in open_warn
+            or "missing 'endobj'" in open_warn
+            or "syntax error" in open_warn
+        ):
+            raise ValueError(f"PDF file appears truncated or corrupted: {path}")
+        if len(doc) < 1:
+            raise ValueError(f"PDF contains no pages: {path}")
+        if len(doc) > max_pages:
+            raise ValueError(f"PDF exceeds maximum page limit ({max_pages}): {len(doc)} pages")
+        return doc
+    except Exception:
+        doc.close()
+        raise
+
+
+def validate_pdf_file(pdf_path: str | Path, max_pages: int = MAX_PAGES) -> int:
+    """Validate a PDF file using the shared loader rules and return its page count."""
+    path = Path(pdf_path)
+    if not path.exists():
+        raise FileNotFoundError(f"PDF file not found: {path}")
+    if path.is_dir():
+        raise ValueError(f"Expected a PDF file, got directory: {path}")
+    doc = _open_validated_pdf(path, max_pages=max_pages)
+    try:
+        return int(len(doc))
+    finally:
+        doc.close()
+
+
 def iter_pdf_pages(
     pdf_path: str | Path,
     render_dpi: int = 250,
@@ -101,33 +153,8 @@ def iter_pdf_pages(
         yield from _load_image_pages(path, max_pages=max_pages)
         return
 
-    with path.open("rb") as fh:
-        head = fh.read(1024)
-        fh.seek(0, 2)
-        fsize = fh.tell()
-        if fsize > 2048:
-            fh.seek(fsize - 2048)
-        else:
-            fh.seek(0)
-        tail = fh.read(2048)
-    if b"%PDF-" not in head:
-        raise ValueError(f"Unsupported or invalid PDF file (missing %PDF- header): {path}")
-    has_eof = b"%%EOF" in tail
-
-    fitz.TOOLS.mupdf_warnings(reset=True)
-    doc = fitz.open(str(path), filetype="pdf")
+    doc = _open_validated_pdf(path, max_pages=max_pages)
     try:
-        if doc.is_encrypted:
-            raise ValueError(f"PDF is encrypted / password-protected: {path}")
-        open_warn = fitz.TOOLS.mupdf_warnings(reset=True).lower()
-        if not has_eof and (
-            "cannot find startxref" in open_warn
-            or "missing 'endobj'" in open_warn
-            or "syntax error" in open_warn
-        ):
-            raise ValueError(f"PDF file appears truncated or corrupted: {path}")
-        if len(doc) > max_pages:
-            raise ValueError(f"PDF exceeds maximum page limit ({max_pages}): {len(doc)} pages")
         for idx, page in enumerate(doc):
             pnum = idx + 1
             extracted = None
@@ -158,7 +185,28 @@ def iter_pdf_pages(
                                 )
                             raw = np.frombuffer(raw_bytes, dtype=np.uint8)
                             cs_name = str(base.get("cs-name") or "").lower()
-                            decoded = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED)
+                            from PIL import Image as _PILImage
+
+                            _PILImage.MAX_IMAGE_PIXELS = MAX_PAGE_PIXELS
+                            try:
+                                with _PILImage.open(io.BytesIO(raw_bytes)) as _pim:
+                                    pw, ph = _pim.size
+                                if pw <= 0 or ph <= 0 or pw * ph > MAX_PAGE_PIXELS:
+                                    raise ValueError(
+                                        f"Page {pnum} native image exceeds {MAX_PAGE_PIXELS} pixels: {pw}x{ph}"
+                                    )
+                            except _PILImage.DecompressionBombError as exc:
+                                raise ValueError(
+                                    f"Page {pnum} native image exceeds {MAX_PAGE_PIXELS} pixels"
+                                ) from exc
+                            except ValueError:
+                                raise
+                            except Exception:
+                                decoded = None
+                            else:
+                                decoded = cv2.imdecode(raw, cv2.IMREAD_UNCHANGED)
+                            if decoded is not None and decoded.dtype == np.uint16:
+                                decoded = (decoded >> 8).astype(np.uint8)
                             bgr: np.ndarray | None = None
                             if decoded is not None and decoded.size > 0:
                                 if decoded.ndim == 2:
