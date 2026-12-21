@@ -409,3 +409,38 @@ def test_table_detector_red_stamp_max_rgb_fallback():
     assert tables[0].n_cols == 5
     assert tables[0].n_rows == 6
 
+
+def test_refine_cell_numeric_recovers_truncated_decimal_and_preserves_valid():
+    """Padded PP-OCR retry recovers '8,'->'8,7' and ','->'1,3' while never overwriting valid '0,68'."""
+    from smetchik.ocr_engine import LocalOCREngine
+
+    img = np.full((50, 140, 3), 255, dtype=np.uint8)
+    img[15:35, 30:110] = 20
+
+    # Incomplete trailing comma MUST trigger padded retry and accept complete decimal
+    eng_rec = LocalOCREngine.__new__(LocalOCREngine)
+    eng_rec._tess_ok = False
+    eng_rec.recognize_line = lambda _crop: ("8,7", 0.79)
+    assert eng_rec.refine_cell(img, "8,", 0.82, mode="numeric") == ("8,7", 0.79)
+
+    # Reject incomplete padded retry (still ends with comma)
+    eng_bad = LocalOCREngine.__new__(LocalOCREngine)
+    eng_bad._tess_ok = False
+    eng_bad.recognize_line = lambda _crop: ("1,", 0.70)
+    assert eng_bad.refine_cell(img, ",", 0.41, mode="numeric") == (",", 0.41)
+
+    # Valid complete decimal MUST NOT be overwritten even at score < 0.80
+    eng_valid = LocalOCREngine.__new__(LocalOCREngine)
+    eng_valid._tess_ok = False
+    called = False
+
+    def _should_not_overwrite(_crop):
+        nonlocal called
+        called = True
+        return ("0,6", 0.90)
+
+    eng_valid.recognize_line = _should_not_overwrite
+    assert eng_valid.refine_cell(img, "0,68", 0.76, mode="numeric") == ("0,68", 0.76)
+    assert not called
+
+

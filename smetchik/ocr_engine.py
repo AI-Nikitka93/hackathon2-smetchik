@@ -592,6 +592,26 @@ class LocalOCREngine:
 
         if mode == "numeric":
             cleaned = initial_text.replace(" ", "")
+            is_malformed = (
+                not re.search(r"\d", cleaned)
+                or cleaned.endswith((",", "."))
+                or cleaned.startswith((",", "."))
+            )
+            if is_malformed:
+                padded = cv2.copyMakeBorder(
+                    bgr, 14, 14, 24, 24, cv2.BORDER_CONSTANT, value=(255, 255, 255)
+                )
+                p_txt, p_score = self.recognize_line(padded)
+                p_clean = (p_txt or "").replace(" ", "")
+                if (
+                    p_clean
+                    and p_score >= 0.45
+                    and re.fullmatch(r"[\d,./\-–—]+", p_clean)
+                    and re.search(r"\d", p_clean)
+                    and not p_clean.endswith((",", "."))
+                    and not p_clean.startswith((",", "."))
+                ):
+                    return (p_txt.strip(), float(p_score))
             if initial_score < 0.80 or not re.fullmatch(r"[\d,./\-–—]+", cleaned):
                 tt = self._tesseract_cell(bgr, "numeric").replace(" ", "")
                 if tt and re.fullmatch(r"[\d,./\-–—]+", tt):
