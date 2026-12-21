@@ -18,7 +18,13 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 <p align="center">
   <img src="docs/demo_overlay.png" alt="Synthetic GOST grid detection overlay (Bill of Quantities and Specification)" width="100%" />
 </p>
-<p align="center"><em><code>--debug-dir</code> overlay generated from the synthetic <code>demo_sample.pdf</code> attached to Release <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0">v1.0.0</a> (no private contest PDFs are published).</em></p>
+<p align="center"><em><code>--debug-dir</code> overlay generated from the synthetic <code>demo_sample.pdf</code> attached to Release <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0">v1.1.0</a> (no private contest PDFs are published).</em></p>
+
+## Quick Start (Windows, No Terminal)
+
+1. Install [Python 3.10+](https://www.python.org/downloads/) (check **"Add python.exe to PATH"** during setup).
+2. Download and extract the ZIP archive from [Release v1.1.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0).
+3. Double-click **`run_studio.bat`** — on first launch it automatically sets up the environment and downloads local OCR files (~31 MB), then opens **Smetchik Studio**: drop a PDF or photos → review extracted tables beside the scan → export Excel or `answer.json`. *(For JSON only without a window, double-click `run_smetchik.bat`.)*
 
 ## Prerequisites & Getting the Project
 
@@ -84,7 +90,7 @@ For side-by-side verification of detected table overlays on PDF/image pages, inl
 ```
 
 - **Zero extra dependencies** — both the local server (`scripts/studio_app.py`) and native `.xlsx`/CSV exporter (`scripts/xlsx_export.py`) use pure Python stdlib and bind strictly to `127.0.0.1`.
-- **Studio v1.1.0 features:** single PDF/image or multi-image batch upload (up to `200` sheets / `150 MiB` with `--independent-pages`), active-job cancel button, **"Требуют ввода"** review tab, add/delete rows (`+ Строка` / `×`), editable `Поз.` column, `Enter`-key cell editing, `Undo/Redo`, unsaved-edits protection (`beforeunload` + confirm), `UTF-8` & `Windows-1251` RFC-4180 price CSV import, native `.xlsx` with cached `<v>` formula values, strict CSP nonce and port-bound `Host`, light/dark theme, `Escape` menu close, and `prefers-reduced-motion`.
+- **Studio v1.1.0 features:** open a PDF, image, or batch of photos (up to 200 sheets), review tables side-by-side with the scan, fill in crossed-out or unreadable numbers on the **"Требуют ввода"** tab, add/delete/edit rows (`Enter`), `Undo/Redo`, unsaved-edits guard, price CSV import (`UTF-8` / `Windows-1251`), formula-ready Excel `.xlsx` export, and a cancel button (technical details: `150 MiB` batch cap with `--independent-pages`, cached `<v>` formula values, `beforeunload` + confirm, RFC-4180 CSV, light/dark theme, strict CSP nonce & port-bound `Host`, `Escape` menu close, and `prefers-reduced-motion`).
 - **Reference output preserved:** Studio spawns `solve.py` in a separate process and leaves the contest PDF `answer.json` byte-for-byte identical.
 
 ### 1-Click Launch (Windows, no terminal required)
