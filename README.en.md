@@ -4,7 +4,8 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
-[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)](#running-tests)
+[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen)](#running-tests)
+[![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#development)
 
 [Русский](README.md) | **English**
 
@@ -151,7 +152,7 @@ Flags:
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Expected: **`62 passed`** (exit code `0`).
+Expected: **`74 passed`** (exit code `0`).
 
 ## Performance & Resources
 
@@ -179,3 +180,7 @@ Expected: **`62 passed`** (exit code `0`).
 
 - Project source code: **[MIT License](LICENSE)**.
 - Third-party dependencies & OCR models: see **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**. Note that **`pymupdf==2.3` is dual-licensed under GNU AGPL-3.0 / Artifex commercial license**, and the RapidOCR / PP-OCRv5 / PP-OCRv4 / PP-OCRv6 models are under **Apache-2.0**.
+
+## Development
+
+- Built end-to-end with **Gemini Helium** *(development-time only; the shipped application runs **100% offline with zero LLM or network calls**)*.

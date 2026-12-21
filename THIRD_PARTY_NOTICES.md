@@ -20,7 +20,7 @@
 | `rapidocr` | `3.10.1` | Apache-2.0 | Локальный офлайн-конвейер OCR поверх ONNX Runtime |
 | `onnxruntime` | `1.32.0` | MIT | Выполнение ONNX-моделей на CPU |
 | `pytesseract` | `0.3.13` | Apache-2.0 | Опциональный fallback на локальный Tesseract (выключен по умолчанию) |
-| `Pillow` | `13.0.0` | MIT-CMU | Работа с изображениями (используется генератором синтетических тестов) |
+| `Pillow` | `13.0.0` | MIT-CMU | Прямая загрузка изображений (`.png`/`.jpg`/`.webp`/`.bmp`/`.tif`), EXIF-нормализация, пакетная загрузка в Studio и генератор синтетических тестов |
 | `pytest` | `9.2.0` | MIT | Запуск автотестов (только для разработки/проверки) |
 
 Полный зафиксированный перечень прямых и транзитивных зависимостей см. в [`requirements.lock`](requirements.lock).
@@ -34,7 +34,7 @@
 | `ppocrv5_eslav_dict.txt` | ModelScope `RapidAI/RapidOCR` (`v3.9.2`, PaddleOCR PP-OCRv5) | Apache-2.0 |
 | `ch_ppocr_mobile_v2.0_cls_mobile.onnx` | `rapidocr` bundle / ModelScope `RapidAI/RapidOCR` (`v3.9.2`, PP-OCRv4) | Apache-2.0 |
 | `cyr_PP-OCRv6_small_rec.onnx` | HuggingFace `metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx` @ `38d4ce34` | Apache-2.0 |
-| `ppocrv6_cyr_dict.yml` | HuggingFace `metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx` @ `38d4ce34` | Apache-2.0 |
+| `ppocrv6_cyr_dict.yml` | HuggingFace `metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx` @ `38d4ce34` | Apache-2.0 (исходник для генерации `ppocrv6_cyr_dict.txt`, в runtime не читается) |
 | `ppocrv6_cyr_dict.txt` | Извлечён локально из `ppocrv6_cyr_dict.yml` | Apache-2.0 |
 
 > Сами веса моделей **не включены** в Git-репозиторий и скачиваются пользователем напрямую из официальных источников с проверкой контрольных сумм SHA-256.

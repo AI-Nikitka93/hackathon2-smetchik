@@ -4,7 +4,8 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen)](#запуск-тестов)
+[![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#разработка)
 
 **Русский** | [English](README.en.md)
 
@@ -177,3 +178,7 @@ python -m venv .venv
 
 - Исходный код данного проекта: **[MIT License](LICENSE)**.
 - Сторонние зависимости и веса моделей: см. **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**. Обратите внимание: **`pymupdf==2.3` распространяется под двойной лицензией GNU AGPL-3.0 / коммерческой лицензией Artifex**, а OCR-модели RapidOCR / PP-OCRv5 / PP-OCRv4 / PP-OCRv6 — под **Apache-2.0**.
+
+## Разработка
+
+- Проект полностью разработан с использованием модели **Gemini Helium** *(только на этапе разработки; сама программа работает **100% офлайн, без LLM и без обращений в сеть**)*.

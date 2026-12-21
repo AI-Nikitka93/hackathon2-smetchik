@@ -848,6 +848,95 @@ class LocalOCREngine:
                         return res
         return None
 
+    def extract_colored_numeric_correction(self, cell_img: np.ndarray) -> tuple[str, float] | None:
+        """Read a blue/red handwritten replacement number written beside a struck-through printed number.
+
+        Returns ``None`` immediately on grayscale / B&W cells (zero impact on clean scans).
+        """
+        if cell_img is None or cell_img.size == 0:
+            return None
+        inner = _trim_cell_borders(cell_img, margin=4)
+        if inner.size == 0:
+            return None
+        bgr = _ensure_bgr(inner)
+        h, w = bgr.shape[:2]
+        if h < 12 or w < 16:
+            return None
+        _pen_str, pen_mask, s = self._pen_strength_and_mask(bgr)
+        pen_px = int(pen_mask.sum())
+        if pen_px < 80 or pen_px > int(h * w * 0.22):
+            return None
+
+        v = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)[:, :, 2]
+        bk_mask = (v <= 150) & (s < 40)
+        bk_px = int(bk_mask.sum())
+        if bk_px < 60 or pen_px > bk_px * 12:
+            return None
+        bk_ys, bk_xs = np.where(bk_mask)
+        bk_y1, bk_y2 = int(bk_ys.min()), int(bk_ys.max())
+        bk_x1, bk_x2 = int(bk_xs.min()), int(bk_xs.max())
+        bk_w = max(1, bk_x2 - bk_x1 + 1)
+        pen_on_bk = pen_mask[bk_y1:bk_y2 + 1, bk_x1:bk_x2 + 1]
+        kh_num = max(12, int(bk_w * 0.45))
+        h_strike_num = cv2.morphologyEx(
+            pen_on_bk.astype(np.uint8) * 255,
+            cv2.MORPH_OPEN,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (kh_num, 2)),
+        )
+        pen_cols_hit = int(pen_on_bk.any(axis=0).sum())
+        has_num_strike = int((h_strike_num > 0).sum()) >= kh_num or (
+            pen_cols_hit >= max(16, int(bk_w * 0.60)) and int(pen_on_bk.sum()) >= max(35, int(bk_w * 0.9))
+        )
+        if not has_num_strike:
+            return None
+
+        bk_dil = cv2.dilate(bk_mask.astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))) > 0
+        pure = bgr.copy()
+        pure[bk_dil] = 255
+        # Also clear residual horizontal strikethrough tails overlapping the black number bbox
+        pure[max(0, bk_y1 - 2):min(h, bk_y2 + 3), max(0, bk_x1 - 8):min(w, bk_x2 + 12)] = 255
+        pen_str_pure, _pen_mask_pure, s_pure = self._pen_strength_and_mask(pure)
+        inv = np.clip(255.0 - pen_str_pure.astype(np.float32) * 3.5, 0, 255).astype(np.uint8)
+        inv[s_pure < 30] = 255
+        ys, xs = np.where(inv < 210)
+        if len(ys) < 30:
+            return None
+        y1, y2 = max(0, int(ys.min()) - 2), min(inv.shape[0], int(ys.max()) + 3)
+        x1, x2 = max(0, int(xs.min()) - 2), min(inv.shape[1], int(xs.max()) + 3)
+        if (x2 - x1) < 6 or (y2 - y1) < 8:
+            return None
+        sub = inv[y1:y2, x1:x2]
+        up = cv2.resize(sub, None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC)
+        up = _pad_white(up, 16)
+        up_bgr = cv2.cvtColor(up, cv2.COLOR_GRAY2BGR)
+
+        def _clean_num_cand(val: str) -> str:
+            return re.sub(r"^[\-–—•·.,\s]+|[\-–—•·.,\s]+$", "", val or "").strip()
+
+        def _is_pure_num(val: str) -> bool:
+            if not val or not any(ch.isdigit() for ch in val) or not re.fullmatch(r"[\d\s.,]+", val):
+                return False
+            compact = re.sub(r"\s+", "", val).replace(",", ".")
+            if re.fullmatch(r"20\d{2}|\d{1,2}\.\d{2}(?:\.\d{2,4})?", compact):
+                return False
+            return True
+
+        cands: list[tuple[str, float]] = []
+        t5, s5 = self.recognize_line(up_bgr)
+        t5 = _clean_num_cand(t5)
+        if _is_pure_num(t5) and s5 >= 0.78:
+            cands.append((t5, s5))
+        if self._mark_rec is not None:
+            r6 = self._mark_rec(TextRecInput(img=[up_bgr]))
+            if r6 is not None and r6.txts:
+                t6 = _clean_num_cand(str(r6.txts[0]))
+                s6 = float(r6.scores[0])
+                if _is_pure_num(t6) and s6 >= 0.78:
+                    cands.append((t6, s6))
+        if not cands:
+            return None
+        return max(cands, key=lambda kv: kv[1])
+
     def refine_stamped_cell(self, cell_img: np.ndarray, mode: str) -> tuple[str, float] | None:
         """Suppress overlapping blue/red rubber-stamp ink to recover black printed unit/numeric text.
 

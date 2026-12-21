@@ -189,6 +189,7 @@ def run_pipeline(
     render_dpi: int = 250,
     verbose: bool = False,
     use_tesseract: bool = False,
+    independent_pages: bool = False,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     ocr = LocalOCREngine(models_dir=models_dir, num_threads=num_threads, use_tesseract=use_tesseract)
@@ -275,6 +276,10 @@ def run_pipeline(
     debug_log: list[dict[str, Any]] = []
 
     for lp in iter_pdf_pages(pdf_path, render_dpi=render_dpi):
+        if independent_pages:
+            _reset_state()
+        page_mat_start = len(all_materials)
+        page_wrk_start = len(all_works)
         pt0 = time.perf_counter()
         prep = preprocess_page(
             lp.image,
@@ -447,11 +452,16 @@ def run_pipeline(
                             st = ocr.refine_stamped_cell(crop, mode="unit")
                             if st is not None and is_valid_unit(normalize_unit(st[0])):
                                 cell.text, cell.score = st
-                        elif mode == "numeric" and parse_qty(cell.text) is None:
+                        elif mode == "numeric":
+                            if parse_qty(cell.text) is None:
+                                crop = table.cell_crop(img, r_idx, c_idx, inset=0)
+                                st = ocr.refine_stamped_cell(crop, mode="numeric")
+                                if st is not None and parse_qty(st[0]) is not None:
+                                    cell.text, cell.score = st
                             crop = table.cell_crop(img, r_idx, c_idx, inset=0)
-                            st = ocr.refine_stamped_cell(crop, mode="numeric")
-                            if st is not None and parse_qty(st[0]) is not None:
-                                cell.text, cell.score = st
+                            num_corr = ocr.extract_colored_numeric_correction(crop)
+                            if num_corr is not None and parse_qty(num_corr[0]) is not None:
+                                cell.text, cell.score = num_corr
                         if mode == "mark" and cls.kind == "materials":
                             y1_raw, y2_raw = table.row_cuts[r_idx], table.row_cuts[r_idx + 1]
                             x1_raw, x2_raw = table.col_cuts[c_idx], table.col_cuts[c_idx + 1]
@@ -578,9 +588,15 @@ def run_pipeline(
                     f"({time.perf_counter()-pt0:.2f}s)"
                 )
 
+        if independent_pages:
+            resolve_document_mark_consensus(
+                all_materials[page_mat_start:],
+                all_works[page_wrk_start:],
+            )
         debug_log.append(page_info)
 
-    resolve_document_mark_consensus(all_materials, all_works)
+    if not independent_pages:
+        resolve_document_mark_consensus(all_materials, all_works)
     elapsed = time.perf_counter() - t0
     if dbg is not None and sentinel is not None:
         _record_debug_text(

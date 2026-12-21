@@ -45,7 +45,7 @@ if (-not (Test-Path -LiteralPath $VenvPy)) {
 
 $DepsOk = $false
 try {
-    & $VenvPy -c "import pymupdf, cv2, numpy, scipy, rapidocr, onnxruntime" *> $null
+    & $VenvPy -c "import pymupdf, cv2, numpy, scipy, rapidocr, onnxruntime, PIL" *> $null
     $DepsOk = ($LASTEXITCODE -eq 0)
 } catch {
     $DepsOk = $false
@@ -87,8 +87,8 @@ if ($MissingModels.Count -gt 0) {
 if ([string]::IsNullOrWhiteSpace($InputPdf)) {
     Add-Type -AssemblyName System.Windows.Forms
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = "Выберите PDF-файл рабочей документации"
-    $dlg.Filter = "PDF файлы (*.pdf)|*.pdf|Все файлы (*.*)|*.*"
+    $dlg.Title = "Выберите PDF или изображение рабочей документации"
+    $dlg.Filter = "PDF и изображения (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff)|*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.tif;*.tiff|PDF файлы (*.pdf)|*.pdf|Все файлы (*.*)|*.*"
     $dlg.InitialDirectory = $ProjectRoot
     $dlg.Multiselect = $false
     $res = $dlg.ShowDialog()
@@ -122,7 +122,7 @@ Write-Host ""
 Write-Host "Обработка запущена (работает 100% офлайн, обычно 35-60 сек для 9 страниц)..." -ForegroundColor Cyan
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-& $VenvPy (Join-Path $ProjectRoot "solve.py") $InputPdfFull $OutputJson -v
+& $VenvPy -X utf8 (Join-Path $ProjectRoot "solve.py") $InputPdfFull $OutputJson -v
 $rc = $LASTEXITCODE
 $sw.Stop()
 

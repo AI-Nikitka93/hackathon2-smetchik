@@ -149,7 +149,7 @@ def classify_table(
 
     # Check negative filters on title block / caption (never on data rows)
     for pat in _NEGATIVE_PATTERNS:
-        if re.search(pat, tb_norm) and not re.search(r"специфик|ведомост\w*\s+об[ъь]?ем|\bведомост\w*\s+ра[бд]от\b", tb_norm):
+        if re.search(pat, tb_norm) and not re.search(r"специфик|ведомост\w*\s+о[бд][ъь]?ем|\bведомост\w*\s+ра[бд]от\b", tb_norm):
             return TableClassification("ignore", f"negative_title_block:{pat}", h_rows)
 
     # Strong header signals for Specification (materials)
@@ -177,7 +177,7 @@ def classify_table(
     wrk_hdr = 0
     if re.search(r"наименован\w*\s+ра[бд]от|вид\w*\s+ра[бд]от", header_joined):
         wrk_hdr += 4
-    if re.search(r"ведомост\w*\s+об[ъь]?ем\w*\s+(?:ра[бд]от|смр|строительно[\s-]+монтажных)|\bведомост\w*\s+строительно[\s-]+монтажных\s+ра[бд]от\b|\bведомост\w*\s+ра[бд]от\b", tb_norm):
+    if re.search(r"ведомост\w*\s+о[бд][ъь]?ем\w*\s+(?:ра[бд]от|смр|строительно[\s-]+монтажных)|\bведомост\w*\s+строительно[\s-]+монтажных\s+ра[бд]от\b|\bведомост\w*\s+ра[бд]от\b", tb_norm):
         wrk_hdr += 5
     if re.search(r"(?<![а-яёa-z])кол(?:-?[вб]о|\.)(?![а-яёa-z])", header_joined) and not re.search(r"марка|поставщ|масса", header_joined):
         wrk_hdr += 2

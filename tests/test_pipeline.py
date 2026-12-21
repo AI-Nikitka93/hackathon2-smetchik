@@ -1145,3 +1145,305 @@ def test_ocr_colored_strip_rejects_underscore_noise_and_uses_adjacent():
     corr = ocr.extract_colored_handwritten_correction(struck, adjacent_img=adj)
     assert corr is not None
     assert "REM" in corr[0] and "16A" in corr[0]
+
+
+def test_parse_qty_thousands_vs_glued_numbers_and_classifier_odyomov():
+    """Russian thousands grouping parses cleanly while multi-row glued spaces return None; 'одъёмов' classifies works."""
+    assert parse_qty("1 250") == 1250
+    assert parse_qty("1 250,75") == 1250.75
+    assert parse_qty("0, 5") == 0.5
+    for bad in ("64 8", "8 16", "32 12", "10 20", "llo", "Oll", "lo", "III"):
+        assert parse_qty(bad) is None, f"Expected None for invalid qty {bad!r}"
+    assert parse_qty("1O") == 10
+    assert parse_qty("I6,5") == 16.5
+    assert parse_qty("I") == 1
+
+    cls = classify_table(
+        [["", "управления вентиляцией", "компл", "2"]],
+        "Ведомость одъёмов работ. Лист 2 из 2",
+        n_cols=4,
+        col_widths_ratio=[0.08, 0.64, 0.14, 0.14],
+    )
+    assert cls.kind == "works" and cls.header_rows == 0
+
+
+def test_estimate_hough_skew_angle_paper_on_grid_mat():
+    """Pass-B white-paper mask recovers ~6 deg paper tilt over a strict 0 deg gridded cutting mat."""
+    import cv2
+    import numpy as np
+    from smetchik.preprocess import deskew_image, estimate_hough_skew_angle
+
+    h, w = 1000, 1400
+    # Dark green cutting mat with strict 0 deg light grid lines
+    mat = np.full((h, w, 3), (62, 102, 34), dtype=np.uint8)
+    for y in range(0, h, 40):
+        cv2.line(mat, (0, y), (w, y), (110, 155, 85), 1)
+    for x in range(0, w, 40):
+        cv2.line(mat, (x, 0), (x, h), (110, 155, 85), 1)
+
+    paper = np.full((620, 820, 3), 248, dtype=np.uint8)
+    for y in range(90, 540, 75):
+        cv2.line(paper, (60, y), (760, y), (20, 20, 20), 3)
+    for x in (60, 150, 510, 640, 760):
+        cv2.line(paper, (x, 90), (x, 540), (20, 20, 20), 3)
+
+    # Paste paper rotated +6 deg onto center of cutting mat
+    big = np.zeros((h, w, 3), dtype=np.uint8)
+    mask = np.zeros((h, w), dtype=np.uint8)
+    ox, oy = (w - paper.shape[1]) // 2, (h - paper.shape[0]) // 2
+    big[oy:oy + paper.shape[0], ox:ox + paper.shape[1]] = paper
+    mask[oy:oy + paper.shape[0], ox:ox + paper.shape[1]] = 255
+    rm = cv2.getRotationMatrix2D((w * 0.5, h * 0.5), 6.0, 1.0)
+    big_r = cv2.warpAffine(big, rm, (w, h))
+    mask_r = cv2.warpAffine(mask, rm, (w, h)) > 127
+    scene = mat.copy()
+    scene[mask_r] = big_r[mask_r]
+
+    est = estimate_hough_skew_angle(scene, max_abs_deg=12.0)
+    assert abs(est - (-6.0)) <= 1.5, f"Expected ~ -6.0 deg, got {est}"
+    tabs = detect_tables(deskew_image(scene, est))
+    assert len(tabs) == 1
+
+
+def test_colored_numeric_correction_replaces_struck_number():
+    """Red strikethrough over black '450' + red '520' recovers 520; clean B&W '450' returns None."""
+    import cv2
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+
+    ocr = LocalOCREngine()
+    bw = np.full((70, 220, 3), 255, dtype=np.uint8)
+    cv2.putText(bw, "450", (14, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (25, 25, 25), 2)
+    assert ocr.extract_colored_numeric_correction(bw) is None
+
+    edited = bw.copy()
+    cv2.rectangle(edited, (0, 0), (219, 69), (15, 15, 15), 2)
+    cv2.line(edited, (8, 38), (85, 34), (30, 30, 210), 2)
+    cv2.putText(edited, "520", (112, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (30, 30, 210), 2)
+    corr = ocr.extract_colored_numeric_correction(edited)
+    assert corr is not None
+    assert parse_qty(corr[0]) == 520
+
+    # Negative: unstruck black '410' beside a blue stamp year '2025' must return None
+    stamped_year = np.full((70, 220, 3), 255, dtype=np.uint8)
+    cv2.putText(stamped_year, "410", (14, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (25, 25, 25), 2)
+    cv2.putText(stamped_year, "2025", (105, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (190, 95, 45), 2)
+    assert ocr.extract_colored_numeric_correction(stamped_year) is None
+
+
+def test_iter_pdf_pages_supports_png_jpg_exif_and_multipage_tiff(tmp_path: Path):
+    """Direct image inputs (RGBA PNG, EXIF-rotated JPEG, 2-frame TIFF) load cleanly; corrupt image exits 1."""
+    from PIL import Image
+    from smetchik.pdf_loader import iter_pdf_pages
+    import solve
+
+    # 1. RGBA PNG composited over white background
+    png_path = tmp_path / "alpha.png"
+    rgba = Image.new("RGBA", (120, 80), (0, 0, 0, 0))
+    rgba.save(png_path)
+    png_pages = list(iter_pdf_pages(png_path))
+    assert len(png_pages) == 1 and png_pages[0].source == "image"
+    assert png_pages[0].image.shape == (80, 120, 3)
+    assert int(png_pages[0].image.mean()) == 255
+
+    # 2. JPEG with EXIF Orientation=6 (rotate 270 CW on display -> 80x120 becomes 120x80)
+    jpg_path = tmp_path / "exif_rot.jpg"
+    im_raw = Image.new("RGB", (120, 80), (240, 240, 240))
+    exif = im_raw.getexif()
+    exif[274] = 6
+    im_raw.save(jpg_path, format="JPEG", exif=exif)
+    jpg_pages = list(iter_pdf_pages(jpg_path))
+    assert len(jpg_pages) == 1 and jpg_pages[0].image.shape == (120, 80, 3)
+
+    # 3. 2-frame TIFF yields 2 pages
+    tif_path = tmp_path / "multi.tif"
+    f1 = Image.new("RGB", (100, 90), (255, 255, 255))
+    f2 = Image.new("RGB", (110, 90), (230, 230, 230))
+    f1.save(tif_path, save_all=True, append_images=[f2])
+    tif_pages = list(iter_pdf_pages(tif_path))
+    assert [p.page_num for p in tif_pages] == [1, 2]
+
+    # 4. Corrupted image file exits cleanly with code 1
+    bad_png = tmp_path / "corrupt.png"
+    bad_png.write_bytes(b"not-a-valid-png")
+    out_json = tmp_path / "out.json"
+    assert solve.main([str(bad_png), str(out_json)]) == 1
+
+
+def test_colored_numeric_correction_rejects_dense_scribble():
+    """Dense blue scribbles over tiny dark specks return None; compact struck '5' -> '8' recovers 8."""
+    import cv2
+    import numpy as np
+    from smetchik.ocr_engine import LocalOCREngine
+
+    ocr = LocalOCREngine()
+    scribble = np.full((62, 72, 3), 255, dtype=np.uint8)
+    for (x1, y1), (x2, y2) in (
+        ((8, 12), (62, 48)),
+        ((10, 48), (60, 10)),
+        ((16, 8), (54, 52)),
+        ((6, 30), (66, 26)),
+        ((24, 52), (44, 8)),
+        ((14, 18), (58, 38)),
+    ):
+        cv2.line(scribble, (x1, y1), (x2, y2), (170, 50, 40), 3)
+    cv2.ellipse(scribble, (36, 31), (20, 15), 25, 0, 360, (165, 45, 35), 2)
+    cv2.circle(scribble, (36, 31), 3, (30, 30, 30), -1)
+    assert ocr.extract_colored_numeric_correction(scribble) is None
+
+    compact = np.full((48, 72, 3), 255, dtype=np.uint8)
+    cv2.putText(compact, "5", (10, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (25, 25, 25), 2)
+    cv2.line(compact, (6, 26), (30, 22), (30, 30, 210), 2)
+    cv2.putText(compact, "8", (40, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (30, 30, 210), 2)
+    corr = ocr.extract_colored_numeric_correction(compact)
+    assert corr is not None
+    assert parse_qty(corr[0]) == 8
+
+
+def test_materials_case3_does_not_merge_distinct_unit_rows():
+    """Unnumbered row with its own name and unit must never merge into an earlier row that already has a unit."""
+    roles = {"pos": 0, "name": 1, "mark": 2, "unit": 4, "qty": 6}
+    rows = [
+        ParsedRow([_cell("8"), _cell("Оптический кросс LC"), _cell("LC-8"), _cell(""), _cell("шт."), _cell(""), _cell("")]),
+        ParsedRow([_cell(""), _cell('Шкаф телекоммуникационный 19"'), _cell("ШК-19"), _cell(""), _cell("шт."), _cell(""), _cell("11")]),
+    ]
+    mats, _ = parse_materials_table(rows, page_num=1, col_roles=roles, header_rows=0)
+    assert len(mats) == 1
+    assert mats[0]["pos"] == ""
+    assert mats[0]["name"] == 'Шкаф телекоммуникационный 19"'
+    assert mats[0]["unit"] == "шт"
+    assert mats[0]["qty"] == 11
+
+    rows_qty_only = [
+        ParsedRow([_cell("8"), _cell("Оптический кросс LC"), _cell("LC-8"), _cell(""), _cell("шт."), _cell(""), _cell("")]),
+        ParsedRow([_cell(""), _cell(""), _cell(""), _cell(""), _cell("шт."), _cell(""), _cell("5")]),
+    ]
+    mats2, _ = parse_materials_table(rows_qty_only, page_num=1, col_roles=roles, header_rows=0)
+    assert len(mats2) == 1
+    assert mats2[0]["pos"] == "8"
+    assert mats2[0]["name"] == "Оптический кросс LC"
+    assert mats2[0]["unit"] == "шт"
+    assert mats2[0]["qty"] == 5
+
+
+def test_pdf_loader_rejects_svg_gif_truncated_and_flattens_alpha(tmp_path: Path):
+    """Non-PDF formats (.svg, .gif) and truncated PDFs raise ValueError (CLI exit 1); embedded RGBA composites over white."""
+    import io
+    import pymupdf as fitz
+    import pytest
+    from PIL import Image
+    from smetchik.pdf_loader import iter_pdf_pages
+    import solve
+
+    svg = tmp_path / "vector.svg"
+    svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', encoding="utf-8")
+    with pytest.raises(ValueError):
+        list(iter_pdf_pages(svg))
+    assert solve.main([str(svg), str(tmp_path / "svg.json")]) == 1
+
+    gif = tmp_path / "anim.gif"
+    Image.new("RGB", (20, 20), (255, 255, 255)).save(gif, format="GIF")
+    with pytest.raises(ValueError):
+        list(iter_pdf_pages(gif))
+    assert solve.main([str(gif), str(tmp_path / "gif.json")]) == 1
+
+    # Valid 3-page PDF truncated to 33% (no %%EOF, broken xref)
+    full_pdf = tmp_path / "full.pdf"
+    doc = fitz.open()
+    for _ in range(3):
+        p = doc.new_page(width=200, height=200)
+        p.draw_rect(fitz.Rect(10, 10, 190, 190), color=(0, 0, 0), fill=(0.9, 0.9, 0.9))
+    doc.save(str(full_pdf), expand=False)
+    doc.close()
+    raw = full_pdf.read_bytes()
+    trunc = tmp_path / "trunc.pdf"
+    trunc.write_bytes(raw[: len(raw) // 3])
+    with pytest.raises(ValueError):
+        list(iter_pdf_pages(trunc))
+    assert solve.main([str(trunc), str(tmp_path / "trunc.json")]) == 1
+
+    # Single transparent RGBA PNG embedded natively in PDF must flatten to white, not black
+    alpha_pdf = tmp_path / "alpha_native.pdf"
+    rgba = Image.new("RGBA", (120, 80), (0, 0, 0, 0))
+    buf = io.BytesIO()
+    rgba.save(buf, format="PNG")
+    adoc = fitz.open()
+    ap = adoc.new_page(width=120, height=80)
+    ap.insert_image(fitz.Rect(0, 0, 120, 80), stream=buf.getvalue())
+    adoc.save(str(alpha_pdf))
+    adoc.close()
+    loaded = list(iter_pdf_pages(alpha_pdf))
+    assert len(loaded) == 1 and loaded[0].source == "rendered"
+    assert int(loaded[0].image.mean()) == 255
+
+
+def test_normalize_unit_100rm_and_glued_summary_row():
+    from smetchik.parsers import _is_summary_row
+    assert normalize_unit("100р.м") == "100п.м"
+    assert normalize_unit("100p.m") == "100п.м"
+    assert _is_summary_row("Втом числе запас 5%: 75 м") is True
+    assert _is_summary_row("В том числе кабель") is True
+
+
+def test_run_pipeline_independent_pages_isolates_carry_over(tmp_path: Path):
+    """With independent_pages=True, page 1 incomplete row / header state does not bleed onto page 2."""
+    import pymupdf as fitz
+    from generate_synthetic_pdfs import generate_synthetic_project
+
+    sample = tmp_path / "two_sheets.pdf"
+    generate_synthetic_project(sample, noisy=False)
+    # Build a synthetic 2-page PDF: duplicate page 1 twice with independent_pages=True
+    dup = tmp_path / "dup.pdf"
+    with fitz.open(str(sample)) as src:
+        out = fitz.open()
+        out.insert_pdf(src, from_page=0, to_page=0)
+        out.insert_pdf(src, from_page=0, to_page=0)
+        out.save(str(dup))
+        out.close()
+    one_sheet = tmp_path / "one.pdf"
+    with fitz.open(str(sample)) as src:
+        out = fitz.open()
+        out.insert_pdf(src, from_page=0, to_page=0)
+        out.save(str(one_sheet))
+        out.close()
+
+    single = run_pipeline(one_sheet, independent_pages=True)
+    both = run_pipeline(dup, independent_pages=True)
+    assert len(both["materials"]) == len(single["materials"]) * 2
+    assert len(both["works"]) == len(single["works"]) * 2
+
+
+def test_normalize_unit_greek_kappa_ynak_glued_qty_and_border_clean():
+    from smetchik.parsers import _clean_text, expand_dual_values
+
+    assert normalize_unit("κM") == "км"
+    assert expand_dual_values("κM/δyxm", "2,4/2") == [("км", 2.4), ("бухта", 2)]
+    assert normalize_unit("ynak.") == "упак"
+    assert normalize_unit("м.пог. 25**") == "м.п"
+    # Negative safety checks: compound/exponent units must stay intact
+    assert normalize_unit("м 2") == "м2"
+    assert normalize_unit("100 п.м") == "100п.м"
+    assert _clean_text("| Шина медная 30х4 мм") == "Шина медная 30х4 мм"
+    assert _clean_text("] Комплект крепежа") == "Комплект крепежа"
+    assert _clean_text("[ГОСТ] Кабель") == "[ГОСТ] Кабель"
+
+    # Round 2 NEW-01: OCR lookalikes inside spaced digit checks
+    assert parse_qty("64 l2") is None
+    assert parse_qty("64 O8") is None
+    assert parse_qty("32 I2") is None
+    assert parse_qty("1 25O") == 1250
+
+    # Round 2 NEW-04: valid unit prefix followed by glued qty without corrupting exponents
+    assert normalize_unit("м2 25") == "м2"
+    assert normalize_unit("шт 5") == "шт"
+    assert normalize_unit("м 22") == "м2"
+    assert normalize_unit("ГОСТ 3282") == "гост3282"
+
+    # Round 2 #42 row 1.1: unit + qty + mass merged with '|' inside qty cell
+    roles = {"pos": 0, "name": 1, "mark": 2, "unit": 4, "qty": 5}
+    pipe_rows = [
+        ParsedRow([_cell("1.1"), _cell("Автоматический выключатель 3Р 100А"), _cell("ВА47-100"), _cell(""), _cell("-"), _cell("шm | 4| 0,6|")]),
+    ]
+    mats, _ = parse_materials_table(pipe_rows, page_num=1, col_roles=roles, header_rows=0)
+    assert len(mats) == 1
+    assert mats[0]["pos"] == "1.1" and mats[0]["unit"] == "шт" and mats[0]["qty"] == 4

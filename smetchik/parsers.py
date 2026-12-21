@@ -124,9 +124,23 @@ def normalize_unit(raw: str) -> str:
     if not raw:
         return ""
     s = raw.strip().strip("|\\").strip()
-    # Replace unicode superscripts & delta/lookalikes
+    if " " in s:
+        m_glued = re.match(
+            r"^([^\d\s]+(?:[²³23])?)\.?\s+(?:\d+(?:[.,]\d+)?[*]*)$",
+            s,
+        )
+        if m_glued:
+            cand_prefix = m_glued.group(1)
+            last_tok = s.split()[-1]
+            if not (
+                cand_prefix.lower() in ("м", "m")
+                and re.fullmatch(r"[23]+", last_tok)
+            ) and is_valid_unit(normalize_unit(cand_prefix)):
+                s = cand_prefix
+    # Replace unicode superscripts & Greek lookalikes
     s = s.replace("²", "2").replace("³", "3").replace("⁰", "0").replace("¹", "1")
     s = s.replace("δ", "б").replace("Δ", "А").replace("β", "в").replace("α", "а")
+    s = s.replace("κ", "к").replace("Κ", "К")
     s = re.sub(r"\s+", "", s)
     s = re.sub(r"[^A-Za-zА-Яа-яЁё0-9./²³^-]+", "", s)
     s = s.rstrip(".")
@@ -163,10 +177,12 @@ def normalize_unit(raw: str) -> str:
         return "га"
     if re.fullmatch(r"[пn]\.?[мm]|[pр]\.[мm]", low):
         return "п.м"
-    if re.fullmatch(r"100[пn]\.?[мm]", low):
+    if re.fullmatch(r"100[пnрp]\.?[мm]", low):
         return "100п.м"
     if re.fullmatch(r"[бв6bδ][уy][хx][тm][аa]?", low):
         return "бухта"
+    if re.fullmatch(r"[уy][пn][аa][кk](?:[оo][вb][кk][аa])?", low):
+        return "упак"
     if re.fullmatch(r"[мm][2²]+", low):
         return "м2"
     if re.fullmatch(r"[мm][3³вз]+", low):
@@ -202,15 +218,24 @@ def is_valid_unit(u: str) -> bool:
     return False
 
 
+_NUM_LOOKALIKES = str.maketrans({
+    "О": "0",
+    "о": "0",
+    "O": "0",
+    "o": "0",
+    "з": "3",
+    "З": "3",
+    "l": "1",
+    "I": "1",
+})
+
+
 def _clean_number_str(s: str) -> str:
     s = s.strip()
     s = s.replace("\u00a0", "").replace(" ", "")
     s = s.replace("−", "-").replace("–", "-").replace("—", "-")
     # Common OCR digit confusions ONLY inside numeric cells
-    s = s.replace("О", "0").replace("о", "0").replace("O", "0").replace("o", "0")
-    s = s.replace("з", "3").replace("З", "3")
-    s = s.replace("l", "1").replace("I", "1")
-    return s
+    return s.translate(_NUM_LOOKALIKES)
 
 
 _FOREMAN_MARK_RE = re.compile(r"[✓✔√*•·]+")
@@ -220,6 +245,25 @@ _FOREMAN_NOTE_RE = re.compile(
 )
 
 
+def _has_invalid_digit_spaces(text: str) -> bool:
+    """Reject space-separated multi-row numbers ('64 8', '32 12') while allowing Russian thousands ('1 250,75')."""
+    t = re.sub(r"\s*([.,])\s*", r"\1", (text or "").strip()).rstrip("*.").strip()
+    t_norm = t.translate(_NUM_LOOKALIKES)
+    if not re.search(r"\d[\s\u00a0]+\d", t_norm):
+        return False
+    return not bool(re.fullmatch(r"\d{1,3}(?:[\s\u00a0]+\d{3})+(?:[.,]\d+)?", t_norm))
+
+
+def _has_real_digit_or_single_one(text: str) -> bool:
+    """Require >=1 real ASCII digit, or a single OCR lookalike ('I'/'l'/'З'/'з') — blocks 'llo'->110."""
+    t = (text or "").strip().rstrip("*.").strip()
+    if not t:
+        return False
+    if any("0" <= ch <= "9" for ch in t):
+        return True
+    return len(t) == 1 and t in ("I", "l", "З", "з")
+
+
 def parse_qty(raw: str) -> int | float | None:
     """Parse a single quantity string. Returns None for blanks, dashes, or <= 0."""
     if not raw:
@@ -227,12 +271,14 @@ def parse_qty(raw: str) -> int | float | None:
     raw_clean = raw.strip().strip("|\\").strip()
     if not raw_clean:
         return None
-    s = _clean_number_str(raw_clean)
-    if not s or re.fullmatch(r"-+", s):
-        return None
-    # Strip trailing OCR punctuation / GOST footnote asterisks (e.g. '4.' -> '4', '10*' -> '10')
-    s = s.replace(",", ".").rstrip("*.")
-    m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
+    m = None
+    if _has_real_digit_or_single_one(raw_clean) and not _has_invalid_digit_spaces(raw_clean):
+        s = _clean_number_str(raw_clean)
+        if not s or re.fullmatch(r"-+", s):
+            return None
+        # Strip trailing OCR punctuation / GOST footnote asterisks (e.g. '4.' -> '4', '10*' -> '10')
+        s = s.replace(",", ".").rstrip("*.")
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)", s)
     if not m:
         # Fallback: strip strictly leading/trailing foreman approval marks ('16,5 OK', '√ 2,18 OK', '124 проверено')
         toks = raw_clean.split()
@@ -242,7 +288,10 @@ def parse_qty(raw: str) -> int | float | None:
             toks.pop()
         if not toks:
             return None
-        s2 = _clean_number_str(" ".join(toks))
+        joined = " ".join(toks)
+        if not _has_real_digit_or_single_one(joined) or _has_invalid_digit_spaces(joined):
+            return None
+        s2 = _clean_number_str(joined)
         if not s2 or re.fullmatch(r"-+", s2):
             return None
         s2 = s2.replace(",", ".").rstrip("*.")
@@ -324,8 +373,11 @@ def expand_dual_values(raw_unit: str, raw_qty: str) -> list[tuple[str, int | flo
 def _clean_text(s: str) -> str:
     s = re.sub(r"\s+", " ", (s or "").strip())
     s = s.replace("“", '"').replace("”", '"').replace("„", '"')
-    # Fix OCR 'δ' -> 'б' adjacent to ASCII/Cyrillic letters
+    # Fix OCR 'δ' -> 'б' and Greek 'κ' -> 'к' adjacent to ASCII/Cyrillic letters
     s = re.sub(r"(?<=[A-Za-zА-Яа-яЁё])δ|δ(?=[A-Za-zА-Яа-яЁё])", "б", s)
+    s = re.sub(r"(?<=[A-Za-zА-Яа-яЁё])κ|κ(?=[A-Za-zА-Яа-яЁё])", "к", s)
+    s = re.sub(r"^(?:\|\s*|\]\s+)+", "", s)
+    s = re.sub(r"(?:\s*\|)+$", "", s)
     return s.strip()
 
 
@@ -463,7 +515,7 @@ def _is_summary_row(name: str) -> bool:
     t = (name or "").strip().lower().replace("ё", "е").translate(_SUMMARY_HOMOGLYPHS)
     if not t:
         return False
-    return bool(re.match(r"^(?:итого|всего|в\s+том\s+числе|в\s+т\.?\s*ч\.?)(?:\b|[\s:.,])", t))
+    return bool(re.match(r"^(?:итого|всего|в\s*том\s+числе|в\s+т\.?\s*ч\.?)(?:\b|[\s:.,])", t))
 
 
 def _is_centered(alignment: dict[str, float]) -> bool:
@@ -725,6 +777,16 @@ def parse_materials_table(
         valid_u = is_valid_unit(norm_u)
         qty_val = parse_qty(raw_qty)
         pairs = [(u, q) for u, q in expand_dual_values(raw_unit, raw_qty) if is_valid_unit(u)]
+        if not valid_u and qty_val is None and not pairs and "|" in raw_qty:
+            pipe_parts = [p.strip() for p in raw_qty.split("|") if p.strip()]
+            if len(pipe_parts) >= 2:
+                cand_u = normalize_unit(pipe_parts[0])
+                cand_q = parse_qty(pipe_parts[1])
+                if is_valid_unit(cand_u) and cand_q is not None:
+                    norm_u = cand_u
+                    valid_u = True
+                    qty_val = cand_q
+                    pairs = [(cand_u, cand_q)]
 
         # Exclude GOST section headings (empty pos always skipped even with stray unit/qty;
         # integer/alnum pos skipped unless row actually carries a valid unit + positive qty).
@@ -807,8 +869,11 @@ def parse_materials_table(
             continue
 
         # Case 3: Unnumbered row WITH valid unit / dual pairs
-        # If preceding item is still pending (no qty yet), attach unit/qty & merge text
-        if last_item is not None and (last_item.get("qty") is None or not last_item.get("unit")):
+        # If preceding item is still pending (no unit yet, or unit-only with qty-only continuation), attach & merge
+        if last_item is not None and (
+            not last_item.get("unit")
+            or (last_item.get("qty") is None and not name)
+        ):
             if name:
                 last_item["name"] = f"{last_item['name']} {name}".strip()
             if raw_mark:
@@ -832,7 +897,8 @@ def parse_materials_table(
                 last_item = emitted_group[-1]
             else:
                 last_item["unit"] = norm_u
-                last_item["qty"] = qty_val
+                if qty_val is not None:
+                    last_item["qty"] = qty_val
                 last_items = [last_item]
             continue
 
@@ -852,6 +918,18 @@ def parse_materials_table(
                 emitted_group.append(item)
             last_items = emitted_group
             last_item = emitted_group[-1]
+        elif name:
+            item = {
+                "page": page_num,
+                "pos": "",
+                "name": name,
+                "mark": raw_mark,
+                "unit": norm_u,
+                "qty": qty_val,
+            }
+            items.append(item)
+            last_item = item
+            last_items = [item]
 
     # Finalize: keep only items with positive qty and non-empty name.
     # Return the trailing item so cross-page continuations can append to it

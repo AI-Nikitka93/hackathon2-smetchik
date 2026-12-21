@@ -16,9 +16,12 @@ MAX_DPI = 600
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Extract materials (Specification) and works (Bill of Quantities) from a scanned PDF."
+        description="Extract materials (Specification) and works (Bill of Quantities) from a scanned PDF or image."
     )
-    parser.add_argument("input_pdf", help="Path to input PDF document")
+    parser.add_argument(
+        "input_pdf",
+        help="Path to input PDF or image file (.pdf, .png, .jpg, .webp, .bmp, .tif)",
+    )
     parser.add_argument("output_json", help="Path to output JSON file (answer.json)")
     parser.add_argument(
         "--models-dir",
@@ -37,6 +40,11 @@ def main(argv: list[str] | None = None) -> int:
         "--use-tesseract",
         action="store_true",
         help="Enable optional Tesseract OCR fallback (off by default for cross-machine determinism)",
+    )
+    parser.add_argument(
+        "--independent-pages",
+        action="store_true",
+        help="Treat each page as an independent sheet (no cross-page state carry-over or cross-page mark consensus)",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Print per-page progress")
     parser.add_argument("--version", action="version", version=f"smetchik {__version__}")
@@ -73,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import cv2
     import pymupdf
+    from PIL import UnidentifiedImageError
 
     from smetchik.ocr_engine import DEFAULT_MODELS_DIR
     from smetchik.pipeline import _atomic_write_text, run_pipeline
@@ -88,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
             render_dpi=args.dpi,
             verbose=args.verbose,
             use_tesseract=args.use_tesseract,
+            independent_pages=args.independent_pages,
         )
         _atomic_write_text(out_path, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     except (
@@ -97,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         OSError,
         RuntimeError,
         cv2.error,
+        UnidentifiedImageError,
         pymupdf.FileDataError,
         pymupdf.EmptyFileError,
     ) as exc:

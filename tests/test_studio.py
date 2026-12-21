@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -169,6 +170,7 @@ def test_studio_server_security_demo_and_exports(tmp_path):
         st, hdrs, raw_body = req("GET", f"/?token={token}")
         body = raw_body.decode("utf-8")
         assert st == 200
+        assert hdrs.get("X-Content-Type-Options") == "nosniff"
         assert "default-src 'self'" in (hdrs.get("Content-Security-Policy") or "")
         assert token in body
         assert "btnRunDemo" not in body and "btnWelcomeDemo" not in body
@@ -229,13 +231,14 @@ def test_studio_server_security_demo_and_exports(tmp_path):
 
         # 8. Export XLSX & CSV endpoints
         payload_bytes = json.dumps(_sample_payload(), ensure_ascii=False).encode("utf-8")
-        xst, _, xb = req(
+        xst, xhdrs, xb = req(
             "POST",
             "/api/export/xlsx",
             body=payload_bytes,
             headers={"X-Studio-Token": token, "Content-Type": "application/json"},
         )
         assert xst == 200 and xb.startswith(b"PK\x03\x04")
+        assert xhdrs.get("X-Content-Type-Options") == "nosniff"
 
         cst, _, cb = req(
             "POST",
@@ -244,7 +247,202 @@ def test_studio_server_security_demo_and_exports(tmp_path):
             headers={"X-Studio-Token": token, "Content-Type": "application/json"},
         )
         assert cst == 200 and cb.startswith(b"\xef\xbb\xbf")
+
+        # 9. Single PNG upload + 2-image batch upload + corrupt image rejected (400)
+        import io
+        import struct
+        import pymupdf
+        from PIL import Image
+
+        with pymupdf.open(str(sample_pdf)) as sdoc:
+            p_png = sdoc[0].get_pixmap(dpi=150).tobytes("png")
+            p_jpg = sdoc[1].get_pixmap(dpi=150).tobytes("jpeg")
+
+        assert req(
+            "POST",
+            "/api/upload",
+            body=b"corrupt-image",
+            headers={"X-Studio-Token": token, "X-File-Name": urllib.parse.quote("bad.png")},
+        )[0] == 400
+
+        ist, _, iraw = req(
+            "POST",
+            "/api/upload",
+            body=p_png,
+            headers={"X-Studio-Token": token, "X-File-Name": urllib.parse.quote("page1.png")},
+        )
+        assert ist == 200
+        ijob = json.loads(iraw.decode("utf-8"))
+        assert ijob["total_pages"] == 1
+
+        def _pack_batch(items: list[tuple[str, bytes]]) -> bytes:
+            out = bytearray(struct.pack(">I", len(items)))
+            for name, content in items:
+                nb = name.encode("utf-8")
+                out.extend(struct.pack(">H", len(nb)))
+                out.extend(nb)
+                out.extend(struct.pack(">I", len(content)))
+                out.extend(content)
+            return bytes(out)
+
+        assert req(
+            "POST",
+            "/api/upload-images",
+            body=_pack_batch([("bad.png", b"broken")]),
+            headers={"X-Studio-Token": token},
+        )[0] == 400
+
+        blank_buf = io.BytesIO()
+        Image.new("RGB", (600, 400), (255, 255, 255)).save(blank_buf, format="PNG")
+        bst, _, braw = req(
+            "POST",
+            "/api/upload-images",
+            body=_pack_batch([("a.png", blank_buf.getvalue()), ("b.jpg", p_jpg)]),
+            headers={"X-Studio-Token": token, "X-File-Name": urllib.parse.quote("batch.pdf")},
+        )
+        assert bst == 200
+        bjob = json.loads(braw.decode("utf-8"))
+        assert bjob["total_pages"] == 2
+        b_deadline = time.monotonic() + 60
+        b_status = {}
+        while time.monotonic() < b_deadline:
+            _, _, sraw = req("GET", f"/api/jobs/{bjob['job_id']}/status", headers={"X-Studio-Token": token})
+            b_status = json.loads(sraw.decode("utf-8"))
+            if b_status["status"] in ("done", "error"):
+                break
+            time.sleep(0.4)
+        assert b_status.get("status") == "done", f"Batch image job failed: {b_status}"
+        assert ctx.jobs[bjob["job_id"]].independent_pages is True
+
+        # 10. Long (>120 char) image filename preserves extension; %00 null byte handled cleanly (no 500)
+        long_name = ("спецификация_" * 12) + "лист1.png"
+        assert len(long_name) > 120
+        lst, _, lraw = req(
+            "POST",
+            "/api/upload",
+            body=p_png,
+            headers={"X-Studio-Token": token, "X-File-Name": urllib.parse.quote(long_name)},
+        )
+        assert lst == 200, f"Long .png filename failed: {lst} {lraw}"
+        ljob = json.loads(lraw.decode("utf-8"))
+        assert ljob["doc_name"].endswith(".png") and len(ljob["doc_name"]) <= 120
+
+        nst, _, _ = req(
+            "POST",
+            "/api/upload",
+            body=p_png,
+            headers={"X-Studio-Token": token, "X-File-Name": "bad%00name.png"},
+        )
+        assert nst in (200, 400)
+
+        # 11. Unresolved tab UI markers & zero /* ... */ comments in Studio HTML
+        assert 'id="tabUnresolved"' in body
+        assert 'id="cntUnresolved"' in body
+        assert 'id="unresolvedBanner"' in body
+        assert not re.search(r"/\*.*?\*/", body, re.DOTALL)
+
+        # 12. Unsupported input extension rejected strictly (no silent .pdf fallback)
+        import pytest
+        with pytest.raises(ValueError):
+            ctx.create_job("bad.exe", b"123", input_ext=".exe")
     finally:
         server.shutdown()
         server.server_close()
         ctx.shutdown_all()
+
+
+def test_scan_unresolved_rows_deduplicates_emitted_and_extracts_missing_qty(tmp_path: Path):
+    import sys
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import studio_app
+
+    dbg = tmp_path / "dbg"
+    dbg.mkdir()
+    cells_payload = {
+        "page": 1,
+        "table_index": 0,
+        "kind": "materials",
+        "reason": "header_match",
+        "header_rows": 1,
+        "col_roles": {"pos": 0, "name": 1, "mark": 2, "unit": 4, "qty": 5},
+        "rows": [
+            ["Поз.", "Наименование", "Марка", "", "Ед.", "Кол-во"],
+            ["1", "Кабель ВВГнг-LS", "3x2,5", "", "м", "25"],
+            ["2", "Оптический кросс LC", "LC-8", "", "шт.", "ee"],
+            ["3", "Итого по разделу", "", "", "шт.", ""],
+            ["4", "Шкаф телекоммуникационный 19\"", "ШК-19", "", "шт.", ""],
+        ],
+    }
+    (dbg / "page_1_materials_cells.json").write_text(
+        json.dumps(cells_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    parsed = {
+        "materials": [{"page": 1, "pos": "1", "name": "Кабель ВВГнг-LS", "mark": "3x2,5", "unit": "м", "qty": 25}],
+        "works": [],
+    }
+    unres = studio_app._scan_unresolved_rows(dbg, parsed)
+    assert len(unres) == 2
+    assert unres[0]["pos"] == "2" and unres[0]["name"] == "Оптический кросс LC"
+    assert unres[0]["unit"] == "шт" and unres[0]["raw_qty"] == "ee"
+    assert "ee" in unres[0]["reason"]
+    assert unres[1]["pos"] == "4" and unres[1]["unit"] == "шт" and unres[1]["raw_qty"] == ""
+
+
+def test_scan_unresolved_rows_handles_reserve_dash_works_materials_and_exact_dedup(tmp_path: Path):
+    import sys
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import studio_app
+
+    dbg = tmp_path / "dbg"
+    dbg.mkdir()
+    mat_payload = {
+        "page": 1,
+        "table_index": 0,
+        "kind": "materials",
+        "reason": "header_match",
+        "header_rows": 1,
+        "col_roles": {"pos": 0, "name": 1, "mark": 2, "unit": 4, "qty": 5},
+        "rows": [
+            ["Поз.", "Наименование", "Марка", "", "Ед.", "Кол-во"],
+            ["1", "Кабель силовой медный", "ВВГ", "", "м", "10"],
+            ["2", "Кабель", "КГ", "", "м", ""],
+            ["2.2", "Резервная позиция", "—", "", "шт", "—"],
+            ["2.3", "Резерв 2", "", "", "шт", "/"],
+            ["2.4", "Нулевая строка", "", "", "шт", "0"],
+            ["3", "Патч-панель", "PP-24", "", "шт", "ee"],
+        ],
+    }
+    wrk_payload = {
+        "page": 2,
+        "table_index": 0,
+        "kind": "works",
+        "reason": "header_match",
+        "header_rows": 1,
+        "col_roles": {"num": 0, "name": 1, "unit": 2, "qty": 3},
+        "rows": [
+            ["№", "Наименование", "Ед.", "Кол-во"],
+            ["", "Потребное количество материалов", "", ""],
+            ["", "Кабель внутри блока материалов", "м", ""],
+            ["2", "Монтаж муфты", "шт", ""],
+        ],
+    }
+    (dbg / "page_1_materials_cells.json").write_text(json.dumps(mat_payload, ensure_ascii=False), encoding="utf-8")
+    (dbg / "page_2_works_cells.json").write_text(json.dumps(wrk_payload, ensure_ascii=False), encoding="utf-8")
+    parsed = {
+        "materials": [{"page": 1, "pos": "1", "name": "Кабель силовой медный", "mark": "ВВГ", "unit": "м", "qty": 10}],
+        "works": [],
+    }
+    unres = studio_app._scan_unresolved_rows(dbg, parsed)
+    got = [(u["section"], u["page"], u["pos"], u["name"]) for u in unres]
+    assert got == [
+        ("materials", 1, "2", "Кабель"),
+        ("materials", 1, "3", "Патч-панель"),
+        ("works", 2, "", "Монтаж муфты"),
+    ]

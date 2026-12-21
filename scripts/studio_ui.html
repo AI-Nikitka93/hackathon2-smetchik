@@ -675,6 +675,25 @@
     color: var(--ink-2);
   }
   .tab.active .tab-count { background: var(--accent-tint); color: var(--accent); }
+  .tab-warn .tab-count { background: var(--warn-tint); color: var(--warn); font-weight: 700; }
+  .tab-warn.active { color: var(--warn); border-bottom-color: var(--warn); }
+  .tab-warn.active .tab-count { background: var(--warn-tint); color: var(--warn); }
+  .unresolved-banner {
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--warn-tint);
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-1);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .qty-missing {
+    background: var(--warn-tint);
+    color: var(--warn);
+    font-weight: 700;
+    cursor: pointer;
+    text-align: right;
+  }
+  .qty-missing:hover { box-shadow: inset 0 0 0 1px var(--warn); }
 
   .filter-bar {
     min-height: 44px;
@@ -1043,9 +1062,9 @@
     <span class="offline-dot" aria-hidden="true"></span>Офлайн
   </span>
   <span class="top-sep" aria-hidden="true"></span>
-  <button class="btn btn-primary btn-sm" id="btnPickPdf" type="button">Открыть PDF</button>
+  <button class="btn btn-primary btn-sm" id="btnPickPdf" type="button">Открыть PDF / фото</button>
   <span class="doc-badge" id="docBadge" style="display:none"></span>
-  <input type="file" id="filePdfInput" accept=".pdf,application/pdf" hidden />
+  <input type="file" id="filePdfInput" accept=".pdf,application/pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,image/*" multiple hidden />
   <input type="file" id="filePriceInput" accept=".csv,.txt" hidden />
 
   <div class="top-spacer"></div>
@@ -1091,14 +1110,14 @@
           <path d="M14 3v5h5M12 17v-6m0 0-2.5 2.5M12 11l2.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </div>
-      <h1 class="drop-title" id="welcomeTitle">Загрузите PDF с рабочей документацией</h1>
+      <h1 class="drop-title" id="welcomeTitle">Загрузите PDF или фото документации</h1>
       <p class="drop-desc">
         Программа найдёт спецификации и ведомости объёмов работ на вашем компьютере — без интернета и облачных сервисов.
       </p>
       <div class="drop-actions">
-        <button class="btn btn-primary btn-lg" id="btnWelcomePick" type="button">Выбрать PDF-файл</button>
+        <button class="btn btn-primary btn-lg" id="btnWelcomePick" type="button">Выбрать PDF или фото</button>
       </div>
-      <span class="drop-hint">или перетащите файл .pdf в это окно · до 100 МБ</span>
+      <span class="drop-hint">или перетащите .pdf либо пачку фото (.jpg, .png, .webp) · PDF до 100 МБ, пачка до 150 МБ</span>
     </section>
 
     <aside class="spec-col" aria-label="Порядок работы">
@@ -1171,6 +1190,7 @@
     <div class="tabs-bar" role="tablist">
       <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="materials">Материалы <span class="tab-count" id="cntMaterials">0</span></button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="works">Работы <span class="tab-count" id="cntWorks">0</span></button>
+      <button class="tab tab-warn" type="button" role="tab" aria-selected="false" data-tab="unresolved" id="tabUnresolved" style="display:none">Требуют ввода <span class="tab-count" id="cntUnresolved">0</span></button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="summary">Сводная <span class="tab-count" id="cntSummary">0</span></button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="audit">Правки <span class="tab-count" id="cntAudit">0</span></button>
     </div>
@@ -1192,6 +1212,7 @@
       <button class="btn btn-sm" id="btnLoadPrice" type="button" style="display:none" title="Локальный CSV прайс: марка;цена">Прайс CSV</button>
     </div>
 
+    <div class="unresolved-banner" id="unresolvedBanner" style="display:none"></div>
     <div class="table-scroll" id="tableScroll">
       <table class="grid" id="gridTable">
         <thead id="gridHead"></thead>
@@ -1215,7 +1236,7 @@
 </main>
 
 <div class="drag-overlay" id="dragOverlay">
-  <div class="drag-overlay-box">Отпустите PDF-файл для локального разбора</div>
+  <div class="drag-overlay-box">Отпустите PDF или фото для распознавания</div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -1257,6 +1278,8 @@
     rawAnswerJson: "",
     materials: [],
     works: [],
+    unresolved: [],
+    nextRowSeq: 1,
     auditLog: [],
     undoStack: [],
     redoStack: [],
@@ -1322,6 +1345,9 @@
     sash: $("sash"),
     cntMaterials: $("cntMaterials"),
     cntWorks: $("cntWorks"),
+    tabUnresolved: $("tabUnresolved"),
+    cntUnresolved: $("cntUnresolved"),
+    unresolvedBanner: $("unresolvedBanner"),
     cntSummary: $("cntSummary"),
     cntAudit: $("cntAudit"),
     cntAnom: $("cntAnom"),
@@ -1445,6 +1471,32 @@
       }
       return true;
     }
+    if (action.type === "unresolved_cell") {
+      const u = state.unresolved.find((x) => x._id === action.id);
+      if (!u) return false;
+      u[action.field] = isUndo ? action.before : action.after;
+      return true;
+    }
+    if (action.type === "promote") {
+      const arr = action.section === "materials" ? state.materials : state.works;
+      if (isUndo) {
+        const idx = arr.findIndex((x) => x._id === action.promoted._id);
+        if (idx >= 0) arr.splice(idx, 1);
+        if (!state.unresolved.some((x) => x._id === action.unresolvedRow._id)) {
+          state.unresolved.splice(Math.min(action.uIdx, state.unresolved.length), 0, action.unresolvedRow);
+        }
+        state.auditLog = state.auditLog.filter((e) => e !== action.auditEntry);
+      } else {
+        const ui = state.unresolved.findIndex((x) => x._id === action.unresolvedRow._id);
+        if (ui >= 0) state.unresolved.splice(ui, 1);
+        if (!arr.some((x) => x._id === action.promoted._id)) {
+          arr.push(action.promoted);
+        }
+        if (!state.auditLog.includes(action.auditEntry)) state.auditLog.unshift(action.auditEntry);
+      }
+      populateFilters();
+      return true;
+    }
     return false;
   }
 
@@ -1561,7 +1613,7 @@
       unit: String(r.unit ?? ""),
       qty: Number(r.qty),
       price: null,
-      status: "auto", // auto | verified
+      status: "auto",
       edited: false,
       orig: {
         name: String(r.name ?? ""),
@@ -1571,6 +1623,29 @@
       },
       editedFields: {},
     }));
+  }
+
+  function decorateUnresolved(arr) {
+    return (arr || []).map((r) => ({
+      _id: `u_${state.nextRowSeq++}`,
+      section: r.section === "works" ? "works" : "materials",
+      page: Number(r.page) || 1,
+      pos: String(r.pos ?? ""),
+      name: String(r.name ?? ""),
+      mark: String(r.mark ?? ""),
+      unit: String(r.unit ?? ""),
+      raw_qty: String(r.raw_qty ?? ""),
+      reason: String(r.reason ?? "Кол-во не читается / пусто"),
+    }));
+  }
+
+  function setActiveTab(tabName) {
+    state.tab = tabName;
+    document.querySelectorAll(".tab").forEach((x) => {
+      const isAct = x.dataset.tab === tabName;
+      x.classList.toggle("active", isAct);
+      x.setAttribute("aria-selected", String(isAct));
+    });
   }
 
   function aggregateMaterials() {
@@ -1619,36 +1694,151 @@
   }
 
   // ── Upload ──
-  async function startUpload(file) {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".pdf")) {
-      showToast("Этот файл не PDF — выберите документ с расширением .pdf", true);
+  const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"];
+
+  function isImageFile(file) {
+    const low = file.name.toLowerCase();
+    return IMAGE_EXTS.some((ext) => low.endsWith(ext));
+  }
+
+  function isPdfFile(file) {
+    return file.name.toLowerCase().endsWith(".pdf");
+  }
+
+  async function packImagesBatch(files) {
+    const enc = new TextEncoder();
+    const parts = [];
+    const header = new Uint8Array(4);
+    new DataView(header.buffer).setUint32(0, files.length, false);
+    parts.push(header);
+    for (const f of files) {
+      const nameBytes = enc.encode(f.name);
+      const imgBytes = new Uint8Array(await f.arrayBuffer());
+      const nameLen = new Uint8Array(2);
+      new DataView(nameLen.buffer).setUint16(0, nameBytes.length, false);
+      const dataLen = new Uint8Array(4);
+      new DataView(dataLen.buffer).setUint32(0, imgBytes.length, false);
+      parts.push(nameLen, nameBytes, dataLen, imgBytes);
+    }
+    return new Blob(parts, { type: "application/octet-stream" });
+  }
+
+  async function startUpload(fileOrList) {
+    const files = Array.isArray(fileOrList) ? fileOrList.filter(Boolean) : (fileOrList ? [fileOrList] : []);
+    if (!files.length) return;
+    const pdfs = files.filter(isPdfFile);
+    const imgs = files.filter(isImageFile);
+    const others = files.filter((f) => !isPdfFile(f) && !isImageFile(f));
+    if (others.length) {
+      showToast(`Неподдерживаемый формат: ${others[0].name}. Выберите .pdf или фото (.png, .jpg, .webp, .bmp, .tif)`, true);
       return;
     }
-    if (file.size > 100 * 1024 * 1024) {
-      showToast("Файл больше 100 МБ — попробуйте разделить PDF на части", true);
+    if (pdfs.length && imgs.length) {
+      showToast("Не смешивайте PDF и фото в одной загрузке — выберите либо 1 PDF, либо фото", true);
       return;
     }
-    resetForJob(file.name);
+    if (pdfs.length > 1) {
+      showToast("Выберите один PDF-файл за раз", true);
+      return;
+    }
+    if (pdfs.length === 1) {
+      const file = pdfs[0];
+      if (file.size > 100 * 1024 * 1024) {
+        showToast("Файл больше 100 МБ — попробуйте разделить PDF на части", true);
+        return;
+      }
+      resetForJob(file.name);
+      try {
+        const resp = await apiFetch("/api/upload", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/pdf",
+            "X-File-Name": encodeURIComponent(file.name),
+          },
+          body: file,
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          state.status = "error";
+          el.pipelineStatusText.textContent = data.error || "Ошибка загрузки";
+          el.pipelineStatusText.classList.add("p-status-err");
+          showToast(data.error || "Ошибка загрузки PDF", true);
+          return;
+        }
+        state.jobId = data.job_id;
+        state.totalPages = data.total_pages || 0;
+        renderPipeline();
+        startPolling();
+      } catch (err) {
+        showToast(`Сетевая ошибка localhost: ${err.message}`, true);
+      }
+      return;
+    }
+    if (imgs.length === 1) {
+      const file = imgs[0];
+      if (file.size > 100 * 1024 * 1024) {
+        showToast("Изображение больше 100 МБ", true);
+        return;
+      }
+      resetForJob(file.name);
+      try {
+        const resp = await apiFetch("/api/upload", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-File-Name": encodeURIComponent(file.name),
+          },
+          body: file,
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          state.status = "error";
+          el.pipelineStatusText.textContent = data.error || "Ошибка загрузки";
+          el.pipelineStatusText.classList.add("p-status-err");
+          showToast(data.error || "Ошибка загрузки изображения", true);
+          return;
+        }
+        state.jobId = data.job_id;
+        state.totalPages = data.total_pages || 0;
+        renderPipeline();
+        startPolling();
+      } catch (err) {
+        showToast(`Сетевая ошибка localhost: ${err.message}`, true);
+      }
+      return;
+    }
+    const sorted = imgs.slice().sort((a, b) => a.name.localeCompare(b.name, "ru", { numeric: true }));
+    const totalBytes = sorted.reduce((acc, f) => acc + f.size, 0);
+    if (sorted.length > 200) {
+      showToast("Максимум 200 изображений в одной пачке", true);
+      return;
+    }
+    if (totalBytes > 150 * 1024 * 1024) {
+      showToast("Общий размер пачки фото больше 150 МБ", true);
+      return;
+    }
+    const batchName = `Фото (${sorted.length} листов)`;
+    resetForJob(batchName);
     try {
-      const resp = await apiFetch("/api/upload", {
+      const body = await packImagesBatch(sorted);
+      const resp = await apiFetch("/api/upload-images", {
         method: "POST",
         headers: {
-          "Content-Type": "application/pdf",
-          "X-File-Name": encodeURIComponent(file.name),
+          "Content-Type": "application/octet-stream",
+          "X-File-Name": encodeURIComponent(batchName),
         },
-        body: file,
+        body,
       });
       const data = await resp.json();
       if (!resp.ok) {
         state.status = "error";
-        el.pipelineStatusText.textContent = data.error || "Ошибка загрузки";
+        el.pipelineStatusText.textContent = data.error || "Ошибка загрузки пачки фото";
         el.pipelineStatusText.classList.add("p-status-err");
-        showToast(data.error || "Ошибка загрузки PDF", true);
+        showToast(data.error || "Ошибка загрузки пачки фото", true);
         return;
       }
       state.jobId = data.job_id;
-      state.totalPages = data.total_pages || 0;
+      state.totalPages = data.total_pages || sorted.length;
       renderPipeline();
       startPolling();
     } catch (err) {
@@ -1669,9 +1859,13 @@
     state.rawAnswerJson = "";
     state.materials = [];
     state.works = [];
+    state.unresolved = [];
     state.auditLog = [];
     state.undoStack = [];
     state.redoStack = [];
+    el.tabUnresolved.style.display = "none";
+    el.unresolvedBanner.style.display = "none";
+    if (state.tab === "unresolved") setActiveTab("materials");
     updateUndoButtons();
     state.selectedPage = 1;
     state.selectedRowKey = null;
@@ -1728,17 +1922,26 @@
           state.rawAnswerJson = data.raw_answer_json || "";
           state.materials = decorateRows(data.result?.materials || [], "materials");
           state.works = decorateRows(data.result?.works || [], "works");
+          state.unresolved = decorateUnresolved(data.unresolved || []);
           el.pipelineTimer.textContent = `${Number(state.elapsed).toFixed(1)}s`;
-          el.pipelineStatusText.textContent = `Готово: ${state.materials.length} мат. · ${state.works.length} раб.`;
+          const unresNote = state.unresolved.length > 0 ? ` · ${state.unresolved.length} требуют ввода` : "";
+          el.pipelineStatusText.textContent = `Готово: ${state.materials.length} мат. · ${state.works.length} раб.${unresNote}`;
           setExportsEnabled(true);
           populateFilters();
           const firstOverlay = state.overlays.find((o) => o.kind === "materials" || o.kind === "works") || state.overlays[0];
           state.selectedPage = firstOverlay ? firstOverlay.page : 1;
+          if (state.materials.length === 0 && state.works.length === 0 && state.unresolved.length > 0) {
+            setActiveTab("unresolved");
+          }
           renderPipeline();
           renderFilmstrip();
           renderScan(true);
           renderGrid();
-          showToast(`Распознано: ${state.materials.length} материалов, ${state.works.length} работ за ${Number(state.elapsed).toFixed(1)} сек`);
+          if (state.materials.length === 0 && state.works.length === 0 && state.unresolved.length > 0) {
+            showToast(`Найдено ${state.unresolved.length} строк без читаемого «Кол-во» — впишите числа во вкладке «Требуют ввода»`);
+          } else {
+            showToast(`Распознано: ${state.materials.length} материалов, ${state.works.length} работ${unresNote} за ${Number(state.elapsed).toFixed(1)} сек`);
+          }
         } else if (data.status === "error") {
           clearInterval(state.pollTimer);
           clearInterval(state.tickTimer);
@@ -1900,8 +2103,8 @@
 
   // ── Filters & Grid ──
   function populateFilters() {
-    const pages = new Set([...state.materials, ...state.works].map((r) => r.page));
-    const units = new Set([...state.materials, ...state.works].map((r) => r.unit).filter(Boolean));
+    const pages = new Set([...state.materials, ...state.works, ...state.unresolved].map((r) => r.page));
+    const units = new Set([...state.materials, ...state.works, ...state.unresolved].map((r) => r.unit).filter(Boolean));
     el.pageFilter.innerHTML = `<option value="">Все листы</option>` +
       Array.from(pages).sort((a, b) => a - b).map((p) => `<option value="${p}">Лист ${p}</option>`).join("");
     el.unitFilter.innerHTML = `<option value="">Все ед.</option>` +
@@ -1927,6 +2130,8 @@
     const agg = aggregateMaterials();
     el.cntMaterials.textContent = state.materials.length;
     el.cntWorks.textContent = state.works.length;
+    el.cntUnresolved.textContent = state.unresolved.length;
+    el.tabUnresolved.style.display = state.unresolved.length > 0 ? "" : "none";
     el.cntSummary.textContent = agg.length;
     el.cntAudit.textContent = state.auditLog.length;
     const matAnom = state.materials.filter((r) => getAnomalies(r, "materials").length > 0).length;
@@ -1939,19 +2144,26 @@
     el.printTitle.textContent = {
       materials: "Спецификация оборудования, изделий и материалов",
       works: "Ведомость объёмов работ",
+      unresolved: "Строки, требующие ручного ввода количества",
       summary: "Сводная ведомость материалов (для снабжения)",
       audit: "Журнал ручных правок и проверки",
     }[state.tab] || "Ведомость";
     el.printMeta.textContent = `Файл: ${state.docName} · Дата: ${new Date().toLocaleString("ru-RU")} · Валюта: ${state.currency}`;
 
     const isMatOrWrk = state.tab === "materials" || state.tab === "works";
+    const isUnres = state.tab === "unresolved";
     el.searchGroup.style.display = state.tab === "audit" ? "none" : "inline-flex";
-    el.pageFilter.style.display = isMatOrWrk ? "" : "none";
+    el.pageFilter.style.display = (isMatOrWrk || isUnres) ? "" : "none";
     el.unitFilter.style.display = state.tab === "audit" ? "none" : "";
     el.btnAnomFilter.style.display = isMatOrWrk ? "" : "none";
-    el.currencySel.style.display = state.showCost ? "" : "none";
-    el.btnLoadPrice.style.display = state.showCost ? "" : "none";
+    el.currencySel.style.display = (state.showCost && !isUnres) ? "" : "none";
+    el.btnLoadPrice.style.display = (state.showCost && !isUnres) ? "" : "none";
+    el.unresolvedBanner.style.display = isUnres ? "block" : "none";
 
+    if (isUnres) {
+      renderUnresolvedTable();
+      return;
+    }
     if (state.tab === "summary") {
       renderSummaryTable();
       return;
@@ -2065,6 +2277,184 @@
       });
     });
     renderFooter(section);
+  }
+
+  function startEditUnresolvedCell(td, uId, field) {
+    const uIdx = state.unresolved.findIndex((x) => x._id === uId);
+    if (uIdx < 0 || td.querySelector(".cell-edit-input")) return;
+    const u = state.unresolved[uIdx];
+    const input = document.createElement("input");
+    input.className = "cell-edit-input";
+    if (field === "qty") input.classList.add("mono");
+    input.placeholder = field === "qty" ? "Число > 0" : "";
+    input.value = field === "qty" ? "" : String(u[field] ?? "");
+    td.appendChild(input);
+    input.focus();
+    input.select();
+
+    let committed = false;
+    const tryCommit = (keepFocusOnError) => {
+      if (committed) return;
+      const raw = input.value.trim();
+      if (field === "qty") {
+        if (raw === "") {
+          committed = true;
+          renderGrid();
+          return;
+        }
+        const parsed = Number(raw.replace(/\s+/g, "").replace(",", "."));
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          showToast("Укажите положительное число, например 12,5", true);
+          input.classList.add("invalid");
+          if (keepFocusOnError) {
+            input.focus();
+            return;
+          }
+          committed = true;
+          renderGrid();
+          return;
+        }
+        committed = true;
+        const targetArr = u.section === "works" ? state.works : state.materials;
+        const promoted = {
+          _id: `${u.section[0]}_u${state.nextRowSeq++}`,
+          _section: u.section,
+          page: u.page,
+          pos: u.section === "materials" ? u.pos : "",
+          name: u.name,
+          mark: u.section === "materials" ? u.mark : "",
+          unit: u.unit,
+          qty: parsed,
+          price: null,
+          status: "verified",
+          edited: true,
+          orig: {
+            name: u.name,
+            mark: u.section === "materials" ? u.mark : "",
+            unit: u.unit,
+            qty: "?",
+          },
+          editedFields: { qty: true },
+        };
+        state.unresolved.splice(uIdx, 1);
+        targetArr.push(promoted);
+        const auditEntry = {
+          section: u.section === "materials" ? "Материалы" : "Работы",
+          row_label: u.pos || `Стр. ${u.page}`,
+          field: "qty",
+          before: u.raw_qty ? `? (${u.raw_qty})` : "? (не распознано)",
+          after: String(parsed),
+          ts: new Date().toLocaleTimeString("ru-RU"),
+        };
+        state.auditLog.unshift(auditEntry);
+        pushUndo({
+          type: "promote",
+          section: u.section,
+          uIdx,
+          unresolvedRow: u,
+          promoted,
+          auditEntry,
+        });
+        populateFilters();
+        if (state.unresolved.length === 0) {
+          setActiveTab(u.section);
+        }
+        renderGrid();
+        showToast(`Строка добавлена в «${u.section === "materials" ? "Материалы" : "Работы"}» (кол-во: ${parsed})`);
+        return;
+      }
+      committed = true;
+      const prev = u[field];
+      if (prev !== raw) {
+        u[field] = raw;
+        pushUndo({ type: "unresolved_cell", id: u._id, field, before: prev, after: raw });
+      }
+      renderGrid();
+    };
+    input.addEventListener("input", () => input.classList.remove("invalid"));
+    input.addEventListener("blur", () => tryCommit(false));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); tryCommit(true); }
+      if (e.key === "Escape") { committed = true; renderGrid(); }
+    });
+  }
+
+  function renderUnresolvedTable() {
+    el.unresolvedBanner.innerHTML =
+      "<strong>Строки без читаемого количества.</strong> В автоматический <code>answer.json</code> они не включены, чтобы не подставлять ошибочные цифры. Кликните по <strong>?</strong> в колонке «Кол-во» (двойной клик по названию/марке/ед. правит текст), чтобы вписать число и перенести позицию в основную таблицу и Excel.";
+    el.gridHead.innerHTML = `<tr>
+      <th class="ctr" style="width:44px">Стр.</th>
+      <th class="ctr" style="width:54px">Раздел</th>
+      <th style="width:52px">Поз.</th>
+      <th style="width:auto">Наименование</th>
+      <th style="width:150px">Марка / ГОСТ</th>
+      <th style="width:62px">Ед.</th>
+      <th class="num" style="width:72px">Кол-во</th>
+      <th style="width:170px">Причина</th>
+    </tr>`;
+    const q = state.search.trim().toLowerCase();
+    const rows = state.unresolved.filter((u) => {
+      if (state.pageFilter && String(u.page) !== state.pageFilter) return false;
+      if (state.unitFilter && u.unit !== state.unitFilter) return false;
+      if (q) {
+        const hay = `${u.pos} ${u.name} ${u.mark} ${u.unit} ${u.raw_qty} ${u.reason}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    if (!rows.length) {
+      el.gridBody.innerHTML = `<tr><td colspan="8" class="empty-row">Нет строк, требующих ручного ввода по текущему фильтру.</td></tr>`;
+    } else {
+      el.gridBody.innerHTML = rows.map((u) => {
+        const secLbl = u.section === "works" ? "Раб." : "Мат.";
+        const sel = state.selectedRowKey === u._id ? "selected" : "";
+        return `<tr class="${sel}" data-uid="${u._id}" data-page="${u.page}">
+          <td class="ctr mono">${u.page}</td>
+          <td class="ctr"><span class="tag-inline">${secLbl}</span></td>
+          <td class="mono">${escapeHtml(u.pos)}</td>
+          <td class="wrap" data-ufield="name" data-uid="${u._id}" title="Двойной клик для правки">${escapeHtml(u.name)}</td>
+          <td class="mono" data-ufield="mark" data-uid="${u._id}" title="Двойной клик для правки">${u.mark ? escapeHtml(u.mark) : `<span class="muted">—</span>`}</td>
+          <td class="mono" data-ufield="unit" data-uid="${u._id}" title="Двойной клик для правки">${escapeHtml(u.unit)}</td>
+          <td class="num mono qty-missing" data-ufield="qty" data-uid="${u._id}" title="Нажмите, чтобы ввести количество и перенести строку в смету">?</td>
+          <td class="wrap muted">${escapeHtml(u.reason)}</td>
+        </tr>`;
+      }).join("");
+      el.gridBody.querySelectorAll("tr").forEach((tr) => {
+        tr.addEventListener("click", (e) => {
+          if (e.target.closest(".cell-edit-input") || e.target.closest(".qty-missing")) return;
+          const uid = tr.dataset.uid;
+          const pg = Number(tr.dataset.page);
+          state.selectedRowKey = uid;
+          const changed = state.selectedPage !== pg;
+          state.selectedPage = pg;
+          el.gridBody.querySelectorAll("tr").forEach((x) => x.classList.toggle("selected", x.dataset.uid === uid));
+          if (changed) {
+            renderPipeline();
+            renderFilmstrip();
+          }
+          renderScan(changed, `Стр. ${pg} · Требует ввода кол-ва`);
+        });
+      });
+      el.gridBody.querySelectorAll("td.qty-missing").forEach((td) => {
+        td.addEventListener("click", (e) => {
+          e.stopPropagation();
+          startEditUnresolvedCell(td, td.dataset.uid, "qty");
+        });
+        td.addEventListener("dblclick", (e) => {
+          e.stopPropagation();
+          startEditUnresolvedCell(td, td.dataset.uid, "qty");
+        });
+      });
+      el.gridBody.querySelectorAll("td[data-ufield]").forEach((td) => {
+        if (td.dataset.ufield === "qty") return;
+        td.addEventListener("dblclick", (e) => {
+          e.stopPropagation();
+          startEditUnresolvedCell(td, td.dataset.uid, td.dataset.ufield);
+        });
+      });
+    }
+    el.footerStats.textContent = `Требуют ввода: ${state.unresolved.length} · В основной таблице: ${state.materials.length} мат., ${state.works.length} раб.`;
+    el.footerTotal.textContent = "";
   }
 
   function renderSummaryTable() {
@@ -2312,7 +2702,7 @@
   }
 
   function baseStem() {
-    return (state.docName || "smetchik").replace(/\.pdf$/i, "").replace(/[^\wа-яА-ЯёЁ\-]+/g, "_");
+    return (state.docName || "smetchik").replace(/\.(?:pdf|png|jpe?g|webp|bmp|tiff?)$/i, "").replace(/[^\wа-яА-ЯёЁ\-]+/g, "_");
   }
 
   async function exportXlsx() {
@@ -2340,10 +2730,12 @@
   }
 
   function exportJson() {
-    const content = state.rawAnswerJson || JSON.stringify({
-      materials: state.materials.map(({ page, pos, name, mark, unit, qty }) => ({ page, pos, name, mark, unit, qty })),
-      works: state.works.map(({ page, name, unit, qty }) => ({ page, name, unit, qty })),
-    }, null, 2) + "\n";
+    const content = (state.auditLog.length === 0 && state.rawAnswerJson)
+      ? state.rawAnswerJson
+      : JSON.stringify({
+        materials: state.materials.map(({ page, pos, name, mark, unit, qty }) => ({ page, pos, name, mark, unit, qty })),
+        works: state.works.map(({ page, name, unit, qty }) => ({ page, name, unit, qty })),
+      }, null, 2) + "\n";
     downloadBlob(new Blob([content], { type: "application/json;charset=utf-8" }), "answer.json");
     showToast("Эталонный answer.json сохранён");
   }
@@ -2396,8 +2788,8 @@
   el.btnPickPdf.addEventListener("click", () => el.filePdfInput.click());
   el.btnWelcomePick.addEventListener("click", () => el.filePdfInput.click());
   el.filePdfInput.addEventListener("change", () => {
-    const f = el.filePdfInput.files[0];
-    if (f) startUpload(f);
+    const files = Array.from(el.filePdfInput.files || []);
+    if (files.length) startUpload(files);
     el.filePdfInput.value = "";
   });
   el.btnUndo.addEventListener("click", performUndo);
@@ -2546,8 +2938,8 @@
     dragDepth = 0;
     el.dragOverlay.classList.remove("visible");
     el.welcomeDropCard.classList.remove("dragover");
-    const f = e.dataTransfer?.files?.[0];
-    if (f) startUpload(f);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length) startUpload(files);
   });
 
   // Keyboard shortcuts

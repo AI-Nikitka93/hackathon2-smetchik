@@ -190,26 +190,60 @@ def estimate_skew_angle(bgr: np.ndarray, max_abs_deg: float = 5.0) -> float:
 
 
 def estimate_hough_skew_angle(bgr: np.ndarray, max_abs_deg: float = 12.0) -> float:
-    """Estimate larger skew angles (up to +/-12 deg) from dominant horizontal grid lines."""
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
-    h, w = gray.shape
+    """Estimate larger skew angles (up to +/-12 deg) from dominant horizontal grid lines.
+
+    Pass A inspects the full page; Pass B masks to the largest white paper sheet when
+    Pass A sees 0 deg/chaotic angles caused by a textured or gridded background (e.g. cutting mat).
+    """
+    if bgr is None or np.asarray(bgr).size == 0:
+        return 0.0
+    h0, w0 = bgr.shape[:2]
+    scale = min(1.0, 1600.0 / float(max(h0, w0)))
+    small = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr
+    sh, sw = small.shape[:2]
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small
     edges = cv2.Canny(gray, 50, 150)
-    min_len = max(100, int(w * 0.08))
-    lines = cv2.HoughLinesP(edges, 1, np.pi / 180.0, threshold=90, minLineLength=min_len, maxLineGap=12)
-    if lines is None:
+
+    def _median_angle(edge_img: np.ndarray, thresh: int, min_len: int, max_gap: int, min_count: int) -> float:
+        lines = cv2.HoughLinesP(edge_img, 1, np.pi / 180.0, threshold=thresh, minLineLength=min_len, maxLineGap=max_gap)
+        if lines is None:
+            return 0.0
+        angs: list[float] = []
+        for row in lines.reshape(-1, 4):
+            x1, y1, x2, y2 = row
+            if x2 < x1:
+                x1, y1, x2, y2 = x2, y2, x1, y1
+            ang = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
+            if -max_abs_deg < ang < max_abs_deg:
+                angs.append(ang)
+        if len(angs) < min_count:
+            return 0.0
+        p25, med, p75 = np.percentile(angs, [25, 50, 75])
+        if float(p75 - p25) > 4.0:
+            return 0.0
+        return float(med) if abs(float(med)) >= 1.2 else 0.0
+
+    ang = _median_angle(edges, thresh=90, min_len=max(80, int(sw * 0.08)), max_gap=12, min_count=8)
+    if ang != 0.0 or small.ndim < 3:
+        return ang
+
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    paper = ((hsv[:, :, 1] < 50) & (hsv[:, :, 2] > 140)).astype(np.uint8) * 255
+    k_close = max(15, int(min(sh, sw) * 0.015)) | 1
+    paper_closed = cv2.morphologyEx(
+        paper, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k_close, k_close))
+    )
+    num_l, labels, stats, _ = cv2.connectedComponentsWithStats(paper_closed, connectivity=8)
+    if num_l <= 1:
         return 0.0
-    angs: list[float] = []
-    for row in lines.reshape(-1, 4):
-        x1, y1, x2, y2 = row
-        ang = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
-        if -max_abs_deg < ang < max_abs_deg:
-            angs.append(ang)
-    if len(angs) < 8:
+    largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    area_ratio = float(stats[largest, cv2.CC_STAT_AREA]) / float(max(1, sh * sw))
+    if area_ratio < 0.15 or area_ratio > 0.92:
         return 0.0
-    p25, med, p75 = np.percentile(angs, [25, 50, 75])
-    if float(p75 - p25) > 4.0:
-        return 0.0
-    return float(med) if abs(float(med)) >= 1.2 else 0.0
+    paper_solid = (labels == largest).astype(np.uint8) * 255
+    paper_in = cv2.erode(paper_solid, cv2.getStructuringElement(cv2.MORPH_RECT, (19, 19)))
+    edges_paper = cv2.bitwise_and(edges, paper_in)
+    return _median_angle(edges_paper, thresh=60, min_len=max(70, int(sw * 0.06)), max_gap=14, min_count=6)
 
 
 def deskew_image(bgr: np.ndarray, angle_deg: float) -> np.ndarray:
