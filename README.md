@@ -1,10 +1,23 @@
 # Сметчик — разбор рабочей документации (PDF → `answer.json`)
 
+[![Release](https://img.shields.io/badge/release-v1.0.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
+[![Tests](https://img.shields.io/badge/tests-48%20passed-brightgreen)](#запуск-тестов)
+
+**Русский** | [English](README.en.md)
+
 Детерминированный офлайн-конвейер для извлечения:
 1. **Материалов и оборудования** по спецификации (`materials`: `page`, `pos`, `name`, `mark`, `unit`, `qty`).
 2. **Объёмов работ** по ведомости объёмов работ (`works`: `page`, `name`, `unit`, `qty`).
 
 Без LLM/VLM, без облачных API и без обращений в сеть во время работы.
+
+<p align="center">
+  <img src="docs/demo_overlay.png" alt="Синтетический пример детекции сетки ГОСТ (ведомость объёмов работ и спецификация)" width="100%" />
+</p>
+<p align="center"><em>Визуальный оверлей <code>--debug-dir</code> на синтетическом примере <code>demo_sample.pdf</code> из релиза <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0">v1.0.0</a> (конкурсный документ не публикуется).</em></p>
 
 ## Предварительные требования и получение проекта
 
