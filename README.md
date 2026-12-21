@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-76%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-77%20passed-brightgreen)](#запуск-тестов)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#разработка)
 
 **Русский** | [English](README.en.md)
@@ -153,7 +153,7 @@ python -m venv .venv
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Ожидаемый результат: **`76 passed`** (код возврата `0`).
+Ожидаемый результат: **`77 passed`** (код возврата `0`).
 
 ## Время и ресурсы
 

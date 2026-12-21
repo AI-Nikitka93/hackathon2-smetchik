@@ -1941,9 +1941,21 @@
           setExportsEnabled(true);
           populateFilters();
           const firstOverlay = state.overlays.find((o) => o.kind === "materials" || o.kind === "works") || state.overlays[0];
-          state.selectedPage = firstOverlay ? firstOverlay.page : 1;
           if (state.materials.length === 0 && state.works.length === 0 && state.unresolved.length > 0) {
             setActiveTab("unresolved");
+          } else if (state.materials.length === 0 && state.works.length > 0) {
+            setActiveTab("works");
+          } else if (state.tab !== "materials" && state.tab !== "works") {
+            setActiveTab("materials");
+          }
+          if (state.tab === "materials" && state.materials.length > 0) {
+            state.selectedPage = state.materials[0].page;
+          } else if (state.tab === "works" && state.works.length > 0) {
+            state.selectedPage = state.works[0].page;
+          } else if (state.tab === "unresolved" && state.unresolved.length > 0) {
+            state.selectedPage = state.unresolved[0].page;
+          } else {
+            state.selectedPage = firstOverlay ? firstOverlay.page : 1;
           }
           renderPipeline();
           renderFilmstrip();
@@ -2219,9 +2231,14 @@
 
     if (!rows.length) {
       const cols = (section === "materials" ? 8 : 6) + (showCost ? 2 : 0);
-      el.gridBody.innerHTML = `<tr><td colspan="${cols}" class="empty-row">${
-        state.status === "running" ? "Обработка документа… строки появятся по завершении." : "Строк не найдено по текущему фильтру."
-      }</td></tr>`;
+      const totalInSection = (section === "materials" ? state.materials : state.works).length;
+      const emptyMsg = state.status === "running"
+        ? "Обработка документа… строки появятся по завершении."
+        : totalInSection === 0
+          ? (section === "materials" ? "Материалы в этом документе не обнаружены." : "Работы в этом документе не обнаружены.")
+            + (state.unresolved.length > 0 ? " Проверьте вкладку «Требуют ввода»." : "")
+          : "Строк не найдено по текущему фильтру.";
+      el.gridBody.innerHTML = `<tr><td colspan="${cols}" class="empty-row">${emptyMsg}</td></tr>`;
       renderFooter(section);
       return;
     }
@@ -2993,6 +3010,11 @@
     } else if (e.key === " " && idx >= 0) {
       e.preventDefault();
       toggleVerify(rows[idx]._id, state.tab);
+    } else if (e.key === "Enter" && idx >= 0) {
+      e.preventDefault();
+      const tr = el.gridBody.querySelector(`tr[data-id="${CSS.escape(rows[idx]._id)}"]`);
+      const td = tr && (tr.querySelector('td[data-field="qty"]') || tr.querySelector("td[data-field]"));
+      if (td) startEditCell(td, rows[idx]._id, td.dataset.field, state.tab);
     }
   });
 

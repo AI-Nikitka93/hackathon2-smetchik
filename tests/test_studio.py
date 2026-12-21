@@ -476,3 +476,45 @@ def test_xlsx_export_formula_escape_leading_ws_and_mixed_page_types():
         {"page": "2", "name": "Кабель", "mark": "M1", "unit": "м", "qty": 3},
     ])
     assert len(agg) == 1 and agg[0]["qty"] == 8.0 and agg[0]["pages"] == "1, 2"
+
+
+def test_scan_unresolved_rows_skips_valid_dual_values_and_keeps_unreadable_dual(tmp_path: Path):
+    import sys
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import studio_app
+
+    dbg = tmp_path / "dbg"
+    dbg.mkdir()
+    wrk_payload = {
+        "page": 2,
+        "table_index": 0,
+        "kind": "works",
+        "reason": "header_match",
+        "header_rows": 1,
+        "col_roles": {"num": 0, "name": 1, "unit": 2, "qty": 3},
+        "rows": [
+            ["№", "Наименование", "Ед.", "Кол-во"],
+            ["2", "Установка опорных плит", "шт./м2", "4/1"],
+            ["3", "Разработка грунта", "м3", "-/1,5"],
+            ["4", "Монтаж кронштейна", "шт./м2", "ee/??"],
+        ],
+    }
+    (dbg / "page_2_works_cells.json").write_text(json.dumps(wrk_payload, ensure_ascii=False), encoding="utf-8")
+    parsed = {
+        "materials": [],
+        "works": [
+            {"page": 2, "name": "Установка опорных плит", "unit": "шт", "qty": 4},
+            {"page": 2, "name": "Установка опорных плит", "unit": "м2", "qty": 1},
+            {"page": 2, "name": "Разработка грунта", "unit": "м3", "qty": 1.5},
+        ],
+    }
+    unres = studio_app._scan_unresolved_rows(dbg, parsed)
+    assert [(u["section"], u["page"], u["name"], u["raw_qty"]) for u in unres] == [
+        ("works", 2, "Монтаж кронштейна", "ee/??"),
+    ]
+    ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
+    assert "Материалы в этом документе не обнаружены." in ui_html
+    assert 'e.key === "Enter"' in ui_html

@@ -120,6 +120,7 @@ def _scan_unresolved_rows(debug_dir: Path, parsed_result: dict[str, Any]) -> lis
         _is_section_heading_materials,
         _is_summary_row,
         _normalize_mark,
+        expand_dual_values,
         is_column_number_row,
         is_title_block_row,
         is_valid_unit,
@@ -226,6 +227,8 @@ def _scan_unresolved_rows(debug_dir: Path, parsed_result: dict[str, Any]) -> lis
             if sum(1 for ch in name if ch.isalpha()) < 3:
                 continue
             if _is_summary_row(name):
+                continue
+            if any(is_valid_unit(u) and q > 0 for u, q in expand_dual_values(raw_unit, raw_qty)):
                 continue
             norm_u = normalize_unit(raw_unit)
             if not is_valid_unit(norm_u):
