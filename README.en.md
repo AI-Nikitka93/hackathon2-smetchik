@@ -1,10 +1,10 @@
 # Smetchik — Engineering Documentation Parser (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
-[![Tests](https://img.shields.io/badge/tests-83%20passed-brightgreen)](#running-tests)
+[![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen)](#running-tests)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#development)
 
 [Русский](README.md) | **English**
@@ -18,12 +18,12 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 <p align="center">
   <img src="docs/demo_overlay.png" alt="Synthetic GOST grid detection overlay (Bill of Quantities and Specification)" width="100%" />
 </p>
-<p align="center"><em><code>--debug-dir</code> overlay generated from the synthetic <code>demo_sample.pdf</code> attached to Release <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0">v1.1.0</a> (no private contest PDFs are published).</em></p>
+<p align="center"><em><code>--debug-dir</code> overlay generated from the synthetic <code>demo_sample.pdf</code> attached to Release <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (no private contest PDFs are published).</em></p>
 
 ## Quick Start (Windows, No Terminal)
 
 1. Install [Python 3.10+](https://www.python.org/downloads/) (check **"Add python.exe to PATH"** during setup).
-2. Download and extract the ZIP archive from [Release v1.1.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0).
+2. Download and extract the ZIP archive from [Release v1.2.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
 3. Double-click **`run_studio.bat`** — on first launch it automatically sets up the environment and downloads local OCR files (~31 MB), then opens **Smetchik Studio**: drop a PDF or photos → review extracted tables beside the scan → export Excel or `answer.json`. *(For JSON only without a window, double-click `run_smetchik.bat`.)*
 
 ## Prerequisites & Getting the Project
@@ -32,8 +32,8 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 - **Python 3.10+** (verified on Python `3.12.10`). On Windows, install from [python.org](https://www.python.org/downloads/) and check **"Add python.exe to PATH"**. Verify with `python --version` (or `python3 --version` on Linux/macOS).
 - **Disk & RAM:** ~**321 MiB** on disk (runtime-only `.venv` ~`290 MiB` + models ~`31.13 MiB`; nearly **2× smaller** than v1.0.0 by dropping `pymupdf` and moving `scipy`/`pytest`/`pytesseract` into `requirements-dev.txt`). Pages are streamed one at a time.
 - **Get the project (pick one):**
-  - **GitHub Releases (`v1.1.0`):** download the source archive (plus synthetic `demo_sample.pdf` and `demo_sample_expected.json`) from [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) and extract it.
-  - **Git:** `git clone --branch v1.1.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git && cd hackathon2-smetchik`
+  - **GitHub Releases (`v1.2.0`):** download the source archive (plus synthetic `demo_sample.pdf` and `demo_sample_expected.json`) from [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) and extract it.
+  - **Git:** `git clone --branch v1.2.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git && cd hackathon2-smetchik`
 
 ## Installation
 
@@ -90,7 +90,7 @@ For side-by-side verification of detected table overlays on PDF/image pages, inl
 ```
 
 - **Zero extra dependencies** — both the local server (`scripts/studio_app.py`) and native `.xlsx`/CSV exporter (`scripts/xlsx_export.py`) use pure Python stdlib and bind strictly to `127.0.0.1`.
-- **Studio v1.1.0 features:** open a PDF, image, or batch of photos (up to 200 sheets), review tables side-by-side with the scan, fill in crossed-out or unreadable numbers on the **"Требуют ввода"** tab, add/delete/edit rows (`Enter`), `Undo/Redo`, unsaved-edits guard, price CSV import (`UTF-8` / `Windows-1251`), formula-ready Excel `.xlsx` export, and a cancel button (technical details: `150 MiB` batch cap with `--independent-pages`, cached `<v>` formula values, `beforeunload` + confirm, RFC-4180 CSV, light/dark theme, strict CSP nonce & port-bound `Host`, `Escape` menu close, and `prefers-reduced-motion`).
+- **Studio v1.2.0 features:** open a PDF, image, or batch of photos (up to 200 sheets), review tables side-by-side with the scan (clean `1280×800` compact layout with zero horizontal overflow), fill in crossed-out or unreadable numbers on the **"Требуют ввода"** tab, add/delete/edit rows (`Enter`), `Undo/Redo`, unsaved-edits guard, price CSV import (`UTF-8` / `Windows-1251`), formula-ready Excel `.xlsx` export, and a cancel button; **Belarus NRR-2022 road-construction support:** expanded units & road headers, multi-row merged subheaders, shadow illumination normalization, colored-stamp fake-column filtering, and white-padded numeric OCR recovery. *(Technical details: `150 MiB` batch cap with `--independent-pages`, cached `<v>` formula values, `beforeunload` + confirm, RFC-4180 CSV, light/dark theme, strict CSP nonce & port-bound `Host`, `Escape` menu close, and `prefers-reduced-motion`.)*
 - **Reference output preserved:** Studio spawns `solve.py` in a separate process and leaves the contest PDF `answer.json` byte-for-byte identical.
 
 ### 1-Click Launch (Windows, no terminal required)
@@ -122,7 +122,7 @@ Flags:
 - `--independent-pages` — process each sheet independently (no cross-page state carry-over or document-wide mark consensus; useful for unrelated image batches);
 - `--debug-dir <path>` — writes Unicode-safe PNG table-grid overlays, extracted cell JSONs, and page summary; cleans prior artifacts **only** if listed in the `.smetchik_debug` manifest (written in `finally` even if aborted);
 - `-v` — verbose per-page progress log (also prints full traceback on error);
-- `--version` — print version (`smetchik 1.1.0`).
+- `--version` — print version (`smetchik 1.2.0`).
 
 **Exit codes:** `0` — success; `1` — PDF/model/runtime error; `2` — invalid CLI arguments (bad `--dpi`/`--threads`, directory instead of file, same input/output path).
 
@@ -161,7 +161,7 @@ Flags:
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Expected: **`83 passed`** (exit code `0`, with `requirements-dev.txt` installed).
+Expected: **`93 passed`** (exit code `0`, with `requirements-dev.txt` installed).
 
 ## Performance & Resources
 

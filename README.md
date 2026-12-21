@@ -1,10 +1,10 @@
 # Сметчик — разбор рабочей документации (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-83%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen)](#запуск-тестов)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#разработка)
 
 **Русский** | [English](README.en.md)
@@ -18,12 +18,12 @@
 <p align="center">
   <img src="docs/demo_overlay.png" alt="Синтетический пример детекции сетки ГОСТ (ведомость объёмов работ и спецификация)" width="100%" />
 </p>
-<p align="center"><em>Визуальный оверлей <code>--debug-dir</code> на синтетическом примере <code>demo_sample.pdf</code> из релиза <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0">v1.1.0</a> (конкурсный документ не публикуется).</em></p>
+<p align="center"><em>Визуальный оверлей <code>--debug-dir</code> на синтетическом примере <code>demo_sample.pdf</code> из релиза <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (конкурсный документ не публикуется).</em></p>
 
 ## Быстрый старт (Windows, без консоли)
 
 1. Установите [Python 3.10+](https://www.python.org/downloads/) (при установке поставьте галочку **«Add python.exe to PATH»**).
-2. Скачайте и распакуйте ZIP-архив из [релиза v1.1.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0).
+2. Скачайте и распакуйте ZIP-архив из [релиза v1.2.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
 3. Дважды кликните **`run_studio.bat`** — при первом запуске программа сама подготовит окружение и скачает локальные файлы распознавания (~31 МБ), после чего откроется окно **Сметчик Studio**: перетащите PDF или фото → сверьте таблицы рядом со сканом → скачайте готовый Excel или `answer.json`. *(Если нужен только JSON без окна — дважды кликните `run_smetchik.bat`.)*
 
 ## Предварительные требования и получение проекта
@@ -32,8 +32,8 @@
 - **Python 3.10+** (проверено на Python `3.12.10`). На Windows скачайте официальный установщик с [python.org](https://www.python.org/downloads/) и при установке отметьте **«Add python.exe to PATH»**. Проверить установку: `python --version` (или `python3 --version` на Linux/macOS).
 - **Диск и память:** ~**321 MiB** на диске (чистый runtime `.venv` ~`290 MiB` + модели ~`31.13 MiB`; почти в **2× меньше** v1.0.0 за счёт отказа от `pymupdf` и выноса `scipy`/`pytest`/`pytesseract` в `requirements-dev.txt`). Страницы читаются потоково по одной.
 - **Получение проекта (выберите один способ):**
-  - **GitHub Releases (`v1.1.0`):** скачайте архив исходников (а также синтетический пример `demo_sample.pdf` и `demo_sample_expected.json` для проверки) со страницы [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) и распакуйте.
-  - **Git:** `git clone --branch v1.1.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git` и перейдите в папку проекта (`cd hackathon2-smetchik`).
+  - **GitHub Releases (`v1.2.0`):** скачайте архив исходников (а также синтетический пример `demo_sample.pdf` и `demo_sample_expected.json` для проверки) со страницы [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) и распакуйте.
+  - **Git:** `git clone --branch v1.2.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git` и перейдите в папку проекта (`cd hackathon2-smetchik`).
 
 ## Установка
 
@@ -90,7 +90,7 @@ python -m venv .venv
 ```
 
 - **0 новых зависимостей** — сервер (`scripts/studio_app.py`) и экспорт в `.xlsx`/CSV (`scripts/xlsx_export.py`) написаны на чистом stdlib Python и работают строго локально на `127.0.0.1`.
-- **Возможности Studio v1.1.0:** загрузка PDF, фото или пачки фото (до 200 листов), сверка таблиц рядом со сканом, вкладка **«Требуют ввода»** для зачёркнутых/нечитаемых чисел, добавление/удаление и правка строк клавишей `Enter`, `Undo/Redo`, защита от случайного закрытия, загрузка прайсов CSV (`UTF-8` / `Windows-1251`), выгрузка в готовый Excel `.xlsx` с формулами и кнопка отмены (тех. детали: лимит пакета `150 MiB` с `--independent-pages`, кэшированные значения `<v>` у формул, `beforeunload` + confirm, RFC-4180, светлая/тёмная тема, строгий CSP nonce и `Host` с портом, `Escape` для меню и `prefers-reduced-motion`).
+- **Возможности Studio v1.2.0:** загрузка PDF, фото или пачки фото (до 200 листов), сверка таблиц рядом со сканом (комфортная вёрстка под экраны `1280×800` без горизонтального скролла), вкладка **«Требуют ввода»** для зачёркнутых/нечитаемых чисел, добавление/удаление и правка строк клавишей `Enter`, `Undo/Redo`, защита от случайного закрытия, загрузка прайсов CSV (`UTF-8` / `Windows-1251`), выгрузка в готовый Excel `.xlsx` с формулами и кнопка отмены; **поддержка дорожных смет РБ (НРР-2022):** расширенные единицы и шапки, многострочные объединённые подзаголовки, выравнивание теней на тёмных сканах, фильтрация ложных колонок от цветных печатей и восстановление обрезанных десятичных дробей. *(Тех. детали: лимит пакета `150 MiB` с `--independent-pages`, кэшированные значения `<v>` у формул, `beforeunload` + confirm, RFC-4180, светлая/тёмная тема, строгий CSP nonce и `Host` с портом, `Escape` для меню и `prefers-reduced-motion`.)*
 - **Эталонный `answer.json` неизменен:** Studio запускает `solve.py` отдельным процессом и не подменяет автоматический вывод на конкурсном PDF.
 
 ### В 1 клик (Windows, без командной строки)
@@ -122,7 +122,7 @@ python -m venv .venv
 - `--independent-pages` — обрабатывать каждый лист независимо (без межстраничного переноса состояния и общего консенсуса марок; удобно для пачки разрозненных фото);
 - `--debug-dir <path>` — сохраняет оверлеи сеток таблиц (`PNG`, с поддержкой Unicode/кириллических путей), распознанные ячейки и сводку по страницам; очистка старых артефактов выполняется только в папке, отмеченной файлом `.smetchik_debug` (манифест записывается даже при прерывании);
 - `-v` — подробный лог по каждой странице (при ошибке также выводит полный traceback);
-- `--version` — вывести версию (`smetchik 1.1.0`).
+- `--version` — вывести версию (`smetchik 1.2.0`).
 
 **Коды возврата:** `0` — успех; `1` — ошибка обработки PDF/моделей/runtime; `2` — ошибка аргументов командной строки (недопустимый `--dpi`/`--threads`, директория вместо файла, совпадение входа и выхода).
 
@@ -161,7 +161,7 @@ python -m venv .venv
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Ожидаемый результат: **`83 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
+Ожидаемый результат: **`93 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
 
 ## Время и ресурсы
 
