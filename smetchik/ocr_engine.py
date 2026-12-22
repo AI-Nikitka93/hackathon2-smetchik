@@ -21,8 +21,11 @@ except ImportError:  # pragma: no cover
 from rapidocr import RapidOCR
 from rapidocr.ch_ppocr_rec import TextRecInput, TextRecognizer
 
+from .memory import DEFAULT_PROFILE, MemoryProfile, resolve_memory_profile
+from .paths import get_models_dir, is_frozen
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_MODELS_DIR = ROOT_DIR / "models"
+DEFAULT_MODELS_DIR = get_models_dir()
 
 MODEL_SHA256 = {
     "ch_PP-OCRv5_det_mobile.onnx": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae",
@@ -325,12 +328,18 @@ class LocalOCREngine:
         num_threads: int = 1,
         use_tesseract: bool = False,
         backend: str = "onnxruntime",
+        low_mem: bool | str = False,
     ) -> None:
         _disable_rapidocr_info_logs()
         if backend not in ("onnxruntime", "openvino"):
             raise ValueError(f"Unsupported OCR backend: {backend!r} (expected 'onnxruntime' or 'openvino')")
         self.backend = backend
         self.models_dir = Path(models_dir)
+        self.mem_profile: MemoryProfile = (
+            resolve_memory_profile(low_mem)
+            if isinstance(low_mem, str) or low_mem
+            else DEFAULT_PROFILE
+        )
         det_path = self.models_dir / "ch_PP-OCRv5_det_mobile.onnx"
         cls_path = self.models_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"
         rec_path = self.models_dir / "eslav_PP-OCRv5_rec_mobile.onnx"
@@ -338,8 +347,13 @@ class LocalOCREngine:
 
         missing = [p for p in (det_path, cls_path, rec_path, dict_path) if not p.exists()]
         if missing:
+            hint = (
+                "Reinstall Smetchik or restore the bundled models folder"
+                if is_frozen()
+                else "run scripts/download_models.py once while online"
+            )
             raise FileNotFoundError(
-                "Missing local OCR model files (run scripts/download_models.py once while online):\n"
+                f"Missing local OCR model files ({hint}):\n"
                 + "\n".join(f"  - {p}" for p in missing)
             )
         for req_path in (det_path, cls_path, rec_path, dict_path):
@@ -368,6 +382,8 @@ class LocalOCREngine:
                 "EngineConfig.onnxruntime.intra_op_num_threads": num_threads,
                 "EngineConfig.onnxruntime.inter_op_num_threads": 1,
             }
+        det_limit = int(self.mem_profile.det_limit_side_len)
+        rec_batch = int(self.mem_profile.rec_batch_num)
         # Single RapidOCR instance for det / cls / rec / full pipelines
         self._engine = RapidOCR(
             params={
@@ -376,18 +392,28 @@ class LocalOCREngine:
                 "Global.use_cls": False,
                 "Global.use_rec": True,
                 "Global.text_score": 0.25,
-                "Global.max_side_len": 3600,
+                "Global.max_side_len": det_limit,
                 "Det.model_path": str(det_path),
                 "Det.limit_type": "max",
-                "Det.limit_side_len": 3600,
+                "Det.limit_side_len": det_limit,
                 "Det.box_thresh": 0.45,
                 "Det.unclip_ratio": 1.6,
                 "Cls.model_path": str(cls_path),
                 "Rec.model_path": str(rec_path),
                 "Rec.rec_keys_path": str(dict_path),
+                "Rec.rec_batch_num": rec_batch,
                 **eng_params,
             }
         )
+        # Enforce limit_side_len/rec_batch_num directly on live detector/recognizer objects as well
+        if hasattr(self._engine, "text_det"):
+            td = self._engine.text_det
+            if hasattr(td, "limit_side_len"):
+                td.limit_side_len = det_limit
+            if hasattr(td, "pre_process") and hasattr(td.pre_process, "limit_side_len"):
+                td.pre_process.limit_side_len = det_limit
+        if hasattr(self._engine, "text_rec") and hasattr(self._engine.text_rec, "rec_batch_num"):
+            self._engine.text_rec.rec_batch_num = rec_batch
         _disable_rapidocr_info_logs()
         self._tess_ok = self._check_tesseract() if use_tesseract else False
         # Fast page-level orientation classifier (PP-LCNet_x1_0_doc_ori.onnx, ~7ms/page vs ~1.2s heuristic)
@@ -498,8 +524,10 @@ class LocalOCREngine:
         # Upscale full tables modestly so thin italic CAD glyphs stay crisp for DBNet
         # without ever exploding thin single-cell/header strips to dozens of megapixels.
         sh, sw = src.shape[:2]
-        if erase_lines and min(sh, sw) >= 400 and min(sh, sw) < 2200:
-            scale = min(1.8, 2200.0 / float(min(sh, sw)), 3600.0 / float(max(sh, sw)))
+        max_up = float(self.mem_profile.table_upscale_max)
+        det_lim = float(self.mem_profile.det_limit_side_len)
+        if erase_lines and max_up > 1.05 and min(sh, sw) >= 400 and min(sh, sw) < 2200:
+            scale = min(max_up, 2200.0 / float(min(sh, sw)), det_lim / float(max(sh, sw)))
             if scale > 1.05:
                 src = cv2.resize(src, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
             else:

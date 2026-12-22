@@ -14,7 +14,17 @@ MIN_DPI = 50
 MAX_DPI = 600
 
 
+def _configure_utf8_streams() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_utf8_streams()
     parser = argparse.ArgumentParser(
         description="Extract materials (Specification) and works (Bill of Quantities) from a scanned PDF or image."
     )
@@ -51,6 +61,12 @@ def main(argv: list[str] | None = None) -> int:
         choices=("onnxruntime", "openvino"),
         default="onnxruntime",
         help="OCR inference backend (default: onnxruntime; openvino requires requirements-openvino.txt)",
+    )
+    parser.add_argument(
+        "--low-mem",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Memory profile for 8 GB PCs: auto (default), on (force low-RAM caps), off (full)",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Print per-page progress")
     parser.add_argument("--version", action="version", version=f"smetchik {__version__}")
@@ -106,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             use_tesseract=args.use_tesseract,
             independent_pages=args.independent_pages,
             backend=args.backend,
+            low_mem=args.low_mem,
         )
         _atomic_write_text(out_path, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     except (

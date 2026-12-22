@@ -1,0 +1,3 @@
+# Build-only dependency for packaging Smetchik Portable EXE (excluded from app bundle).
+-r requirements.lock
+pyinstaller==6.22.3

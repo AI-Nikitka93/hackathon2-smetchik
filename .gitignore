@@ -18,3 +18,7 @@ INDEPENDENT_ACCEPTANCE_AUDIT/
 .env
 *.key
 *.pem
+dist/
+build/
+.venv-release/
+

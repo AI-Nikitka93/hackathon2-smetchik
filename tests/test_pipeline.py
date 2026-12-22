@@ -753,14 +753,14 @@ def test_debug_dir_preserves_unrelated_files_without_sentinel(tmp_path):
 
 
 def test_cli_version_and_runtime_error_handling(tmp_path, monkeypatch, capsys):
-    """--version exits 0 with smetchik 1.2.0; RuntimeError exits 1 cleanly without traceback."""
+    """--version exits 0 with smetchik 1.3.0-beta; RuntimeError exits 1 cleanly without traceback."""
     import solve
     import smetchik.pipeline as pl
 
     with pytest.raises(SystemExit) as exc_info:
         solve.main(["--version"])
     assert exc_info.value.code == 0
-    assert "smetchik 1.2.0" in capsys.readouterr().out
+    assert "smetchik 1.3.0-beta" in capsys.readouterr().out
 
     pdf = tmp_path / "blank.pdf"
     out = tmp_path / "out.json"

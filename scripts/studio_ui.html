@@ -1076,6 +1076,63 @@
       scroll-behavior: auto !important;
     }
   }
+
+  .conn-banner {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    padding: 6px var(--sp-3);
+    background: var(--err-tint);
+    color: var(--err);
+    border-bottom: 1px solid var(--err);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .conn-banner.visible { display: flex; }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: hsla(216, 28%, 10%, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 120;
+    padding: var(--sp-4);
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: min(460px, 100%);
+    background: var(--bg-pop);
+    color: var(--ink-1);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-pop);
+    padding: var(--sp-6);
+  }
+  .modal-title { margin: 0 0 var(--sp-1) 0; font-size: 16px; font-weight: 700; }
+  .modal-sub { margin: 0 0 var(--sp-4) 0; font-size: 12px; color: var(--ink-2); }
+  .modal-dl {
+    display: grid;
+    grid-template-columns: 130px 1fr;
+    gap: 6px var(--sp-3);
+    font-size: 12.5px;
+    margin: 0 0 var(--sp-4) 0;
+  }
+  .modal-dl dt { color: var(--ink-3); }
+  .modal-dl dd { margin: 0; color: var(--ink-1); font-weight: 500; }
+  .modal-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--line);
+    margin-bottom: var(--sp-4);
+    font-size: 12.5px;
+  }
+  .modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 </style>
 </head>
 <body>
@@ -1096,7 +1153,7 @@
   </span>
   <span class="top-sep" aria-hidden="true"></span>
   <button class="btn btn-primary btn-sm" id="btnPickPdf" type="button">Открыть PDF / фото</button>
-  <button class="btn btn-sm" id="btnCancelJob" type="button" style="display:none" title="Остановить текущее распознавание">Отменить</button>
+  <button class="btn btn-sm" id="btnCancelJob" type="button" style="display:none" title="Остановить текущее распознавание">Остановить</button>
   <span class="doc-badge" id="docBadge" style="display:none"></span>
   <input type="file" id="filePdfInput" accept=".pdf,application/pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,image/*" multiple hidden />
   <input type="file" id="filePriceInput" accept=".csv,.txt" hidden />
@@ -1123,8 +1180,13 @@
     </div>
   </div>
   <span class="top-sep" aria-hidden="true"></span>
+  <button class="btn btn-ghost btn-sm" id="btnAbout" type="button" title="О программе и режим памяти">О программе</button>
   <button class="btn btn-ghost btn-danger-ghost btn-sm" id="btnShutdown" type="button" title="Остановить программу">Закрыть</button>
 </header>
+
+<div class="conn-banner" id="connBanner" role="alert">
+  Нет связи с локальным сервером «Сметчик». Не закрывайте окно — сначала сохраните копию данных или перезапустите программу.
+</div>
 
 <div class="pipeline-strip" id="pipelineStrip">
   <div id="pipelineChips" style="display:flex;align-items:center;gap:6px;"></div>
@@ -1275,11 +1337,37 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<div class="modal-backdrop" id="aboutModal" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+  <div class="modal-card">
+    <h2 class="modal-title" id="aboutTitle">Сметчик <span class="mono" id="aboutVer">v1.3.0-beta</span></h2>
+    <p class="modal-sub">Офлайн-разбор рабочей документации (PDF / фото → Excel / CSV / JSON)</p>
+    <dl class="modal-dl">
+      <dt>Бренд</dt><dd id="aboutCompany">AI_Nikitka93</dd>
+      <dt>Автор</dt><dd id="aboutAuthor">Кизевич Никита</dd>
+      <dt>Copyright</dt><dd id="aboutCopy">© 2026 AI_Nikitka93 — Кизевич Никита.</dd>
+      <dt>Лицензия</dt><dd id="aboutLic">MIT (без LLM, 100% офлайн)</dd>
+      <dt>Память ПК</dt><dd class="mono" id="aboutRam">—</dd>
+    </dl>
+    <div class="modal-row">
+      <label for="lowMemSel">Режим памяти (для 8 ГБ ОЗУ):</label>
+      <select id="lowMemSel">
+        <option value="auto">Авто</option>
+        <option value="on">Экономный (8 ГБ)</option>
+        <option value="off">Полный (16+ ГБ)</option>
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-primary btn-sm" id="btnAboutClose" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (() => {
   "use strict";
 
   const TOKEN = window.__STUDIO_TOKEN__ || "";
+  try { delete window.__STUDIO_TOKEN__; } catch (_err) {}
   if (location.search.includes("token=")) {
     history.replaceState(null, "", location.pathname);
   }
@@ -1329,6 +1417,7 @@
     currency: "BYN",
     theme: "light",
     splitPct: 45,
+    lowMem: "auto",
     editing: null,
     zoom: 1,
     panX: 16,
@@ -1403,35 +1492,93 @@
     footerTotal: $("footerTotal"),
     dragOverlay: $("dragOverlay"),
     toast: $("toast"),
+    connBanner: $("connBanner"),
+    btnAbout: $("btnAbout"),
+    aboutModal: $("aboutModal"),
+    btnAboutClose: $("btnAboutClose"),
+    aboutVer: $("aboutVer"),
+    aboutCompany: $("aboutCompany"),
+    aboutAuthor: $("aboutAuthor"),
+    aboutCopy: $("aboutCopy"),
+    aboutLic: $("aboutLic"),
+    aboutRam: $("aboutRam"),
+    lowMemSel: $("lowMemSel"),
     printTitle: $("printTitle"),
     printMeta: $("printMeta"),
   };
 
+  function applyPrefsObj(p) {
+    if (!p || typeof p !== "object") return;
+    if (p.theme === "dark" || p.theme === "light") state.theme = p.theme;
+    if (p.currency === "BYN" || p.currency === "RUB") state.currency = p.currency;
+    if (typeof p.showCost === "boolean") state.showCost = p.showCost;
+    if (typeof p.split === "number" && p.split >= 24 && p.split <= 72) state.splitPct = p.split;
+    if (p.lowMem === "auto" || p.lowMem === "on" || p.lowMem === "off") state.lowMem = p.lowMem;
+  }
+
   function loadPrefs() {
     try {
       const raw = localStorage.getItem(PREFS_KEY);
-      if (!raw) return;
-      const p = JSON.parse(raw);
-      if (p.theme === "dark" || p.theme === "light") state.theme = p.theme;
-      if (p.currency === "BYN" || p.currency === "RUB") state.currency = p.currency;
-      if (typeof p.showCost === "boolean") state.showCost = p.showCost;
-      if (typeof p.split === "number" && p.split >= 24 && p.split <= 72) state.splitPct = p.split;
+      if (raw) applyPrefsObj(JSON.parse(raw));
     } catch (err) {
       console.warn("prefs load skipped:", err);
     }
   }
 
   function savePrefs() {
+    const payload = {
+      theme: state.theme,
+      currency: state.currency,
+      showCost: state.showCost,
+      split: state.splitPct,
+      lowMem: state.lowMem,
+    };
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({
-        theme: state.theme,
-        currency: state.currency,
-        showCost: state.showCost,
-        split: state.splitPct,
-      }));
+      localStorage.setItem(PREFS_KEY, JSON.stringify(payload));
     } catch (err) {
       console.warn("prefs save skipped:", err);
     }
+    apiFetch("/api/prefs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  }
+
+  async function syncPrefsFromServer() {
+    try {
+      const resp = await apiFetch("/api/prefs");
+      if (!resp.ok) return;
+      const p = await resp.json();
+      applyPrefsObj(p);
+      applyTheme(state.theme, false);
+      document.documentElement.style.setProperty("--split", `${state.splitPct.toFixed(1)}%`);
+      el.currencySel.value = state.currency;
+      el.btnCostToggle.classList.toggle("active", state.showCost);
+      el.btnCostToggle.setAttribute("aria-pressed", String(state.showCost));
+      if (el.lowMemSel) el.lowMemSel.value = state.lowMem;
+    } catch (_err) {}
+  }
+
+  async function loadAboutInfo() {
+    try {
+      const resp = await apiFetch("/api/info");
+      if (!resp.ok) return;
+      const info = await resp.json();
+      if (el.aboutVer) el.aboutVer.textContent = `v${info.version}`;
+      if (el.aboutCompany) el.aboutCompany.textContent = info.company || "AI_Nikitka93";
+      if (el.aboutAuthor) el.aboutAuthor.textContent = info.author || "Кизевич Никита";
+      if (el.aboutCopy) el.aboutCopy.textContent = info.copyright || "© 2026 AI_Nikitka93 — Кизевич Никита.";
+      if (el.aboutLic) el.aboutLic.textContent = `${info.license || "MIT"} (без LLM, 100% офлайн)`;
+      if (el.aboutRam) {
+        const tot = info.total_ram_gib != null ? `${info.total_ram_gib} ГБ` : "—";
+        const avail = info.available_ram_gib != null ? `${info.available_ram_gib} ГБ своб.` : "";
+        const modeTxt = info.low_mem_active ? "экономный" : "полный";
+        const thrTxt = info.ocr_threads ? ` · ${info.ocr_threads} пот.` : "";
+        el.aboutRam.textContent = `${tot} ${avail} · ${modeTxt}${thrTxt}`;
+      }
+      if (el.lowMemSel && info.low_mem_mode) el.lowMemSel.value = info.low_mem_mode;
+    } catch (_err) {}
   }
 
   function applyTheme(theme, persist = false) {
@@ -1821,10 +1968,6 @@
   async function startUpload(fileOrList) {
     const files = Array.isArray(fileOrList) ? fileOrList.filter(Boolean) : (fileOrList ? [fileOrList] : []);
     if (!files.length) return;
-    if (!confirmReplaceDocument("загрузить другой документ")) return;
-    if (state.status === "running" && state.jobId) {
-      await cancelActiveJob();
-    }
     const pdfs = files.filter(isPdfFile);
     const imgs = files.filter(isImageFile);
     const others = files.filter((f) => !isPdfFile(f) && !isImageFile(f));
@@ -1839,6 +1982,29 @@
     if (pdfs.length > 1) {
       showToast("Выберите один PDF-файл за раз", true);
       return;
+    }
+    if (pdfs.length === 1 && pdfs[0].size > 100 * 1024 * 1024) {
+      showToast("Файл больше 100 МБ — попробуйте разделить PDF на части", true);
+      return;
+    }
+    if (imgs.length === 1 && imgs[0].size > 100 * 1024 * 1024) {
+      showToast("Изображение больше 100 МБ", true);
+      return;
+    }
+    if (imgs.length > 1) {
+      if (imgs.length > 200) {
+        showToast("Максимум 200 изображений в одной пачке", true);
+        return;
+      }
+      const totalBytesCheck = imgs.reduce((acc, f) => acc + f.size, 0);
+      if (totalBytesCheck > 150 * 1024 * 1024) {
+        showToast("Общий размер пачки фото больше 150 МБ", true);
+        return;
+      }
+    }
+    if (!confirmReplaceDocument("загрузить другой документ")) return;
+    if (state.status === "running" && state.jobId) {
+      await cancelActiveJob();
     }
     if (pdfs.length === 1) {
       const file = pdfs[0];
@@ -2071,10 +2237,13 @@
           clearInterval(state.tickTimer);
           state.status = "error";
           el.btnCancelJob.style.display = "none";
-          el.pipelineStatusText.textContent = `Ошибка: ${data.error || "сбой обработки"}`;
-          el.pipelineStatusText.classList.add("p-status-err");
-          showToast(data.error || "Ошибка обработки PDF", true);
+          const errTxt = String(data.error || "сбой обработки");
+          const isCancelled = errTxt.toLowerCase().includes("отменено пользователем");
+          el.pipelineStatusText.textContent = isCancelled ? "Остановлено пользователем" : `Ошибка: ${errTxt}`;
+          el.pipelineStatusText.classList.toggle("p-status-err", !isCancelled);
+          showToast(isCancelled ? "Распознавание остановлено" : errTxt, !isCancelled);
           renderPipeline();
+          renderGrid();
         } else {
           const donePages = new Set(state.events.map((e) => e.page)).size;
           el.pipelineStatusText.textContent = `Распознавание: ${donePages} / ${state.totalPages || "?"} стр.`;
@@ -2935,27 +3104,35 @@
   }
 
   async function exportXlsx() {
-    const resp = await apiFetch("/api/export/xlsx", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(exportPayload()),
-    });
-    if (!resp.ok) { showToast("Ошибка генерации Excel", true); return; }
-    downloadBlob(await resp.blob(), `${baseStem()}_smeta.xlsx`);
-    showToast("Excel (.xlsx, 4 листа с формулами) сохранён");
+    try {
+      const resp = await apiFetch("/api/export/xlsx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload()),
+      });
+      if (!resp.ok) { showToast("Ошибка генерации Excel", true); return; }
+      downloadBlob(await resp.blob(), `${baseStem()}_smeta.xlsx`);
+      showToast("Excel (.xlsx, 4 листа с формулами) сохранён");
+    } catch (err) {
+      showToast(`Не удалось сохранить Excel: нет связи с сервером (${err.message})`, true);
+    }
   }
 
   async function exportCsv(preset, suffix) {
-    const payload = exportPayload();
-    payload.preset = preset;
-    const resp = await apiFetch("/api/export/csv", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!resp.ok) { showToast("Ошибка генерации CSV", true); return; }
-    downloadBlob(await resp.blob(), `${baseStem()}_${suffix}.csv`);
-    showToast(`CSV (${suffix}) сохранён (UTF-8 BOM, ;)`);
+    try {
+      const payload = exportPayload();
+      payload.preset = preset;
+      const resp = await apiFetch("/api/export/csv", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) { showToast("Ошибка генерации CSV", true); return; }
+      downloadBlob(await resp.blob(), `${baseStem()}_${suffix}.csv`);
+      showToast(`CSV (${suffix}) сохранён (UTF-8 BOM, ;)`);
+    } catch (err) {
+      showToast(`Не удалось сохранить CSV: нет связи с сервером (${err.message})`, true);
+    }
   }
 
   function exportJson() {
@@ -3061,6 +3238,27 @@
   }
 
   applySavedPrefs();
+  syncPrefsFromServer();
+  loadAboutInfo();
+
+  if (el.btnAbout && el.aboutModal) {
+    el.btnAbout.addEventListener("click", () => {
+      loadAboutInfo();
+      el.aboutModal.classList.add("open");
+    });
+    el.btnAboutClose.addEventListener("click", () => el.aboutModal.classList.remove("open"));
+    el.aboutModal.addEventListener("click", (e) => {
+      if (e.target === el.aboutModal) el.aboutModal.classList.remove("open");
+    });
+  }
+  if (el.lowMemSel) {
+    el.lowMemSel.addEventListener("change", () => {
+      state.lowMem = el.lowMemSel.value;
+      savePrefs();
+      loadAboutInfo();
+      showToast("Режим памяти сохранён (применится к следующему запуску OCR)");
+    });
+  }
 
   el.btnPickPdf.addEventListener("click", () => el.filePdfInput.click());
   el.btnCancelJob.addEventListener("click", cancelActiveJob);
@@ -3146,7 +3344,17 @@
   el.btnLoadPrice.addEventListener("click", () => el.filePriceInput.click());
   el.filePriceInput.addEventListener("change", async () => {
     const f = el.filePriceInput.files[0];
-    if (f) applyPriceCsv(decodeCsvBytes(await f.arrayBuffer()));
+    if (f) {
+      if (f.size > 5 * 1024 * 1024) {
+        showToast("Файл прайса больше 5 МБ — сократите CSV до нужных позиций", true);
+      } else {
+        try {
+          applyPriceCsv(decodeCsvBytes(await f.arrayBuffer()));
+        } catch (err) {
+          showToast(`Ошибка чтения CSV: ${err.message}`, true);
+        }
+      }
+    }
     el.filePriceInput.value = "";
   });
 
@@ -3232,6 +3440,10 @@
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && el.aboutModal && el.aboutModal.classList.contains("open")) {
+      el.aboutModal.classList.remove("open");
+      return;
+    }
     if (e.key === "Escape" && el.exportMenu.classList.contains("open")) {
       el.exportMenu.classList.remove("open");
       el.btnMoreExport.setAttribute("aria-expanded", "false");
@@ -3280,8 +3492,24 @@
     }
   });
 
-  // Heartbeat keepalive
-  setInterval(() => { apiFetch("/api/ping", { method: "POST" }).catch(() => {}); }, 5000);
+  // Heartbeat keepalive + dead-server detection
+  let hbFail = 0;
+  setInterval(() => {
+    apiFetch("/api/ping", { method: "POST" })
+      .then((resp) => {
+        if (resp && resp.ok) {
+          hbFail = 0;
+          if (el.connBanner) el.connBanner.classList.remove("visible");
+        } else {
+          hbFail++;
+          if (hbFail >= 3 && el.connBanner) el.connBanner.classList.add("visible");
+        }
+      })
+      .catch(() => {
+        hbFail++;
+        if (hbFail >= 3 && el.connBanner) el.connBanner.classList.add("visible");
+      });
+  }, 5000);
 })();
 </script>
 </body>

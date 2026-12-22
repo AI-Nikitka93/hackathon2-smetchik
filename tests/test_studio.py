@@ -661,5 +661,74 @@ def test_v110_studio_csp_nonce_strict_host_cancel_and_pdf_build(tmp_path: Path):
         ctx.shutdown_all()
 
     ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
-    for tok in ("beforeunload", "btnAddRow", "btnCancelJob", "windows-1251", "parseCsvLine", "deleteRow", "prefers-reduced-motion", 'cell("pos"'):
-        assert tok in ui_html, f"Missing v1.1.0 UI contract token: {tok}"
+    for tok in ("beforeunload", "btnAddRow", "btnCancelJob", "windows-1251", "parseCsvLine", "deleteRow", "prefers-reduced-motion", 'cell("pos"', "btnAbout", "lowMemSel"):
+        assert tok in ui_html, f"Missing UI contract token: {tok}"
+
+
+def test_studio_cookie_f5_reload_and_csrf_post_guard(tmp_path):
+    """Cookie enables F5 GET / reload, while mutating POST MUST reject cookie-only CSRF."""
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    token = "beta-csrf-test-token-7890"
+    ctx = studio_app.StudioContext(temp_root=tmp_path / "jobs", token=token, idle_timeout=0)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), studio_app._make_handler(ctx))
+    ctx.port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        def req(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+            c = http.client.HTTPConnection("127.0.0.1", ctx.port, timeout=10)
+            try:
+                c.request(method, path, body=body, headers=headers or {})
+                resp = c.getresponse()
+                return resp.status, dict(resp.getheaders()), resp.read()
+            finally:
+                c.close()
+
+        # 1. GET /?token=... issues HttpOnly SameSite=Strict cookie
+        st1, h1, _ = req("GET", f"/?token={token}")
+        sc = h1.get("Set-Cookie") or ""
+        assert st1 == 200 and "HttpOnly" in sc and "SameSite=Strict" in sc
+        cookie_hdr = sc.split(";", 1)[0]
+
+        # 2. F5 reload: GET / with cookie only -> 200 OK
+        st2, _, _ = req("GET", "/", headers={"Cookie": cookie_hdr})
+        assert st2 == 200
+
+        # 3. Popperian negative test: cross-port CSRF POST with cookie ONLY (no X-Studio-Token) -> 403!
+        st3, _, _ = req("POST", "/api/shutdown", body=b"", headers={"Cookie": cookie_hdr})
+        assert st3 == 403
+
+        st4, _, _ = req(
+            "POST",
+            "/api/prefs",
+            body=b'{"lowMem":"off"}',
+            headers={"Cookie": cookie_hdr, "Content-Type": "application/json"},
+        )
+        assert st4 == 403
+
+        # 4. GET /api/info returns 1.3.0-beta and AI_Nikitka93 metadata
+        st5, _, b5 = req("GET", "/api/info", headers={"X-Studio-Token": token})
+        info = json.loads(b5.decode("utf-8"))
+        assert st5 == 200 and info["version"] == "1.3.0-beta" and info["company"] == "AI_Nikitka93"
+    finally:
+        server.shutdown()
+        server.server_close()
+        ctx.shutdown_all()
+
+
+def test_memory_profile_and_xlsx_unicode_digit_guard():
+    """Verify low_mem profile thresholds & xlsx_export superscript page sorting safety."""
+    from smetchik.memory import resolve_memory_profile
+
+    p_on = resolve_memory_profile("on")
+    p_off = resolve_memory_profile("off")
+    assert p_on.low_mem is True and p_on.det_limit_side_len == 2000 and p_on.max_kept_jobs == 3
+    assert p_off.low_mem is False and p_off.det_limit_side_len == 3600
+
+    # Negative counterexample: Unicode superscript '²' as page must not crash with ValueError
+    payload = _sample_payload()
+    payload["materials"][0]["page"] = "²"
+    data = xlsx_export.build_xlsx_bytes(payload)
+    assert data.startswith(b"PK\x03\x04")

@@ -26,33 +26,61 @@ import time
 import urllib.parse
 import webbrowser
 from dataclasses import dataclass, field
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-UI_HTML_PATH = Path(__file__).resolve().parent / "studio_ui.html"
+# Frozen-safe resource/path resolution
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_CANDIDATE_ROOT = _SCRIPT_DIR.parent
+if str(_CANDIDATE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_CANDIDATE_ROOT))
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from smetchik import __version__ as APP_VERSION  # noqa: E402
+from smetchik.memory import detect_memory_info, resolve_memory_profile  # noqa: E402
+from smetchik.paths import (  # noqa: E402
+    get_models_dir,
+    get_prefs_file,
+    get_resource_dir,
+    is_frozen,
+)
+from smetchik.win_job import ProcessJobGuard  # noqa: E402
+
+ROOT_DIR = get_resource_dir()
+UI_HTML_PATH = ROOT_DIR / "scripts" / "studio_ui.html"
+if not UI_HTML_PATH.is_file():
+    UI_HTML_PATH = _SCRIPT_DIR / "studio_ui.html"
 SOLVE_PY = ROOT_DIR / "solve.py"
+MODELS_DIR = get_models_dir()
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_BATCH_UPLOAD_BYTES = 150 * 1024 * 1024
 MAX_BATCH_IMAGES = 200
 MAX_IMAGE_PIXELS = 120_000_000
 MAX_KEPT_JOBS = 12
 JOB_TIMEOUT_SEC = 600
+FIRST_CLIENT_TIMEOUT_SEC = 120
 STALE_TEMP_MAX_AGE_SEC = 24 * 3600
 SUPPORTED_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"})
+_WIN_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+_COOKIE_NAME = "sm_tok"
+_PREF_ALLOWED_KEYS = frozenset({"theme", "currency", "showCost", "split", "lowMem"})
 
 _PAGE_LINE_RE = re.compile(
     r"^\[P(\d+)(?:_t(\d+))?\]\s+rot=(\d+)\s+skew=([-\d.]+)\s+(.*)$"
 )
 _DONE_LINE_RE = re.compile(r"^Done in ([\d.]+)s:\s+(\d+) materials,\s+(\d+) works")
-_OVERLAY_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works|ignore)\.png$")
-_CELLS_JSON_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works)_cells\.json$")
-_JOB_ID_RE = re.compile(r"^[a-f0-9]{16}$")
+_OVERLAY_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works|ignore)\.png\Z")
+_CELLS_JSON_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works)_cells\.json\Z")
+_JOB_ID_RE = re.compile(r"^[a-f0-9]{16}\Z")
 
-# Import pure-stdlib exporter from same directory
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import xlsx_export  # noqa: E402
+# Import pure-stdlib exporter from package or sibling script directory
+try:
+    from scripts import xlsx_export  # noqa: E402
+except ImportError:
+    import xlsx_export  # type: ignore[no-redef] # noqa: E402
 
 
 def _parse_page_event(line: str) -> dict[str, Any] | None:
@@ -290,6 +318,7 @@ def _kill_proc_tree(proc: subprocess.Popen[str] | None) -> None:
                 stderr=subprocess.DEVNULL,
                 timeout=5,
                 check=False,
+                creationflags=_WIN_NO_WINDOW,
             )
         else:
             proc.terminate()
@@ -355,7 +384,10 @@ def _count_input_pages(path: Path) -> int:
 
 def _pack_images_to_pdf(items: list[tuple[str, bytes]], out_pdf: Path) -> int:
     """Pack one or more uploaded images (EXIF-oriented, alpha flattened) into a temporary PDF."""
-    import pdf_build
+    try:
+        from scripts import pdf_build
+    except ImportError:
+        import pdf_build  # type: ignore[no-redef]
 
     return pdf_build.pack_images_to_pdf(
         items,
@@ -427,16 +459,103 @@ class JobState:
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
+def _load_prefs() -> dict[str, Any]:
+    path = get_prefs_file()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, Any] = {}
+    if data.get("theme") in ("light", "dark"):
+        out["theme"] = data["theme"]
+    if data.get("currency") in ("BYN", "RUB"):
+        out["currency"] = data["currency"]
+    if isinstance(data.get("showCost"), bool):
+        out["showCost"] = data["showCost"]
+    split = data.get("split")
+    if isinstance(split, (int, float)) and not isinstance(split, bool) and 24 <= float(split) <= 72:
+        out["split"] = float(split)
+    if data.get("lowMem") in ("auto", "on", "off"):
+        out["lowMem"] = data["lowMem"]
+    return out
+
+
+def _save_prefs(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("Preferences must be a JSON object")
+    current = _load_prefs()
+    for k in _PREF_ALLOWED_KEYS:
+        if k in payload:
+            current[k] = payload[k]
+    # Re-validate merged dict strictly
+    clean: dict[str, Any] = {}
+    if current.get("theme") in ("light", "dark"):
+        clean["theme"] = current["theme"]
+    if current.get("currency") in ("BYN", "RUB"):
+        clean["currency"] = current["currency"]
+    if isinstance(current.get("showCost"), bool):
+        clean["showCost"] = current["showCost"]
+    split = current.get("split")
+    if isinstance(split, (int, float)) and not isinstance(split, bool) and 24 <= float(split) <= 72:
+        clean["split"] = float(split)
+    if current.get("lowMem") in ("auto", "on", "off"):
+        clean["lowMem"] = current["lowMem"]
+    path = get_prefs_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+    return clean
+
+
+def _auto_cpu_threads() -> int:
+    """Pick balanced CPU thread count for interactive Studio OCR (avoids 1-thread laptop lag)."""
+    cpus = os.cpu_count() or 2
+    return max(1, min(8, max(2, cpus // 2) if cpus >= 4 else cpus))
+
+
+def _build_worker_cmd(job: JobState, low_mem_mode: str = "auto", threads: int | None = None) -> list[str]:
+    eff_threads = threads if (threads is not None and threads >= 1) else _auto_cpu_threads()
+    base_args = [
+        str(job.input_pdf),
+        str(job.output_json),
+        "--models-dir",
+        str(MODELS_DIR),
+        "--debug-dir",
+        str(job.debug_dir),
+        "--threads",
+        str(eff_threads),
+        "--low-mem",
+        low_mem_mode if low_mem_mode in ("auto", "on", "off") else "auto",
+        "-v",
+    ]
+    if job.independent_pages:
+        base_args.append("--independent-pages")
+    if is_frozen():
+        return [sys.executable, "--worker-solve", *base_args]
+    return [sys.executable, "-X", "utf8", "-u", str(SOLVE_PY), *base_args]
+
+
 class StudioContext:
-    def __init__(self, temp_root: Path, token: str, idle_timeout: int = 60) -> None:
+    def __init__(self, temp_root: Path, token: str, idle_timeout: int = 60, low_mem: str = "auto") -> None:
         self.temp_root = temp_root
         self.token = token
         self.idle_timeout = idle_timeout
+        self.low_mem_mode = low_mem if low_mem in ("auto", "on", "off") else "auto"
+        self.mem_profile = resolve_memory_profile(self.low_mem_mode)
+        self.max_kept_jobs = self.mem_profile.max_kept_jobs
         self.jobs: dict[str, JobState] = {}
         self.lock = threading.Lock()
         self._run_sem = threading.Semaphore(1)
+        self._upload_sem = threading.Semaphore(1)
+        self._job_guard = ProcessJobGuard()
         self.client_seen = False
-        self.last_ping = time.monotonic()
+        self.started_at = time.monotonic()
+        self.last_ping = self.started_at
         self.port = 0
         self.stopping = False
         self.ui_html = UI_HTML_PATH.read_text(encoding="utf-8")
@@ -481,11 +600,11 @@ class StudioContext:
         return True
 
     def _prune_old_jobs_locked(self) -> list[Path]:
-        if len(self.jobs) <= MAX_KEPT_JOBS:
+        if len(self.jobs) <= self.max_kept_jobs:
             return []
         to_remove: list[Path] = []
         for jid, job in list(self.jobs.items()):
-            if len(self.jobs) <= MAX_KEPT_JOBS:
+            if len(self.jobs) <= self.max_kept_jobs:
                 break
             if job.status in ("done", "error") and job.in_flight_reads == 0:
                 del self.jobs[jid]
@@ -559,25 +678,17 @@ class StudioContext:
         return job
 
     def _run_job(self, job: JobState) -> None:
-        cmd = [
-            sys.executable,
-            "-X",
-            "utf8",
-            "-u",
-            str(SOLVE_PY),
-            str(job.input_pdf),
-            str(job.output_json),
-            "--debug-dir",
-            str(job.debug_dir),
-            "-v",
-        ]
-        if job.independent_pages:
-            cmd.append("--independent-pages")
+        prefs = _load_prefs()
+        low_mem_mode = self.low_mem_mode
+        if low_mem_mode == "auto" and prefs.get("lowMem") in ("on", "off"):
+            low_mem_mode = str(prefs["lowMem"])
+        cmd = _build_worker_cmd(job, low_mem_mode=low_mem_mode)
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         last_lines: list[str] = []
         proc: subprocess.Popen[str] | None = None
+        worker_cwd = str(job.job_dir if is_frozen() else ROOT_DIR)
         with self._run_sem:
             with self.lock:
                 stopping_now = self.stopping
@@ -591,15 +702,18 @@ class StudioContext:
             try:
                 proc = subprocess.Popen(
                     cmd,
-                    cwd=str(ROOT_DIR),
+                    cwd=worker_cwd,
                     env=env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
+                    creationflags=_WIN_NO_WINDOW,
                 )
+                self._job_guard.assign(proc)
                 abort_reason: str | None = None
                 with self.lock:
                     if self.stopping:
@@ -676,6 +790,8 @@ class StudioContext:
                 except Exception as exc:
                     print(f"Warning: _scan_unresolved_rows failed: {exc}", file=sys.stderr)
                     unresolved = []
+                    if isinstance(summary, dict):
+                        summary["unresolved_warning"] = f"Не удалось просканировать спорные строки: {exc}"
                 ovs_final = _scan_overlays(job.debug_dir)
                 with job.lock:
                     job.raw_answer_json = raw_json
@@ -705,6 +821,7 @@ class StudioContext:
             procs = [j.proc for j in self.jobs.values() if j.proc is not None]
         for p in procs:
             _kill_proc_tree(p)
+        self._job_guard.close()
         for _ in range(10):
             try:
                 if self.temp_root.exists():
@@ -732,14 +849,40 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
             }
             return host in allowed
 
+        def _check_cookie_token(self) -> bool:
+            raw_cookie = self.headers.get("Cookie") or ""
+            if not raw_cookie:
+                return False
+            c = SimpleCookie()
+            try:
+                c.load(raw_cookie)
+            except Exception:
+                return False
+            morsel = c.get(_COOKIE_NAME)
+            if morsel is None:
+                return False
+            return hmac.compare_digest(morsel.value, ctx.token)
+
+        def _is_authenticated_get(self, query: str) -> bool:
+            return (
+                self._check_header_token()
+                or self._check_query_token(query)
+                or self._check_cookie_token()
+            )
+
+        def _is_authenticated_post(self) -> bool:
+            # Always require custom header token on mutating POST endpoints to block
+            # cross-port CSRF from other apps on 127.0.0.1 (SameSite ignores port).
+            return self._check_header_token()
+
         def _check_header_token(self) -> bool:
             tok = self.headers.get("X-Studio-Token") or ""
-            return hmac.compare_digest(tok, ctx.token)
+            return bool(tok) and hmac.compare_digest(tok, ctx.token)
 
         def _check_query_token(self, query: str) -> bool:
             qs = urllib.parse.parse_qs(query)
             tok = (qs.get("token") or [""])[0]
-            return hmac.compare_digest(tok, ctx.token)
+            return bool(tok) and hmac.compare_digest(tok, ctx.token)
 
         def _send_json(self, code: int, obj: dict[str, Any]) -> None:
             data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -775,7 +918,9 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
             path = parsed.path
 
             if path == "/":
-                if not self._check_query_token(parsed.query):
+                has_qtok = self._check_query_token(parsed.query)
+                has_ctok = self._check_cookie_token()
+                if not (has_qtok or has_ctok):
                     self._send_json(403, {"error": "Invalid or missing session token"})
                     return
                 ctx.mark_ping()
@@ -793,6 +938,11 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
+                if has_qtok:
+                    self.send_header(
+                        "Set-Cookie",
+                        f"{_COOKIE_NAME}={ctx.token}; HttpOnly; SameSite=Strict; Path=/",
+                    )
                 self.send_header(
                     "Content-Security-Policy",
                     f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
@@ -803,8 +953,47 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 self.wfile.write(html)
                 return
 
+            if path == "/api/prefs":
+                if not self._is_authenticated_get(parsed.query):
+                    self._send_json(403, {"error": "Forbidden"})
+                    return
+                ctx.mark_ping()
+                self._send_json(200, _load_prefs())
+                return
+
+            if path == "/api/info":
+                if not self._is_authenticated_get(parsed.query):
+                    self._send_json(403, {"error": "Forbidden"})
+                    return
+                ctx.mark_ping()
+                mi = detect_memory_info()
+                prefs = _load_prefs()
+                eff_mode = ctx.low_mem_mode
+                if eff_mode == "auto" and prefs.get("lowMem") in ("on", "off"):
+                    eff_mode = str(prefs["lowMem"])
+                eff_prof = resolve_memory_profile(eff_mode)
+                self._send_json(
+                    200,
+                    {
+                        "name": "Сметчик",
+                        "version": APP_VERSION,
+                        "company": "AI_Nikitka93",
+                        "author": "Кизевич Никита",
+                        "copyright": "© 2026 AI_Nikitka93 — Кизевич Никита.",
+                        "license": "MIT",
+                        "frozen": is_frozen(),
+                        "total_ram_gib": round(mi.total_gib, 1) if mi else None,
+                        "available_ram_gib": round(mi.available_gib, 1) if mi else None,
+                        "low_mem_active": eff_prof.low_mem,
+                        "low_mem_mode": eff_mode,
+                        "low_mem_reason": eff_prof.reason,
+                        "ocr_threads": _auto_cpu_threads(),
+                    },
+                )
+                return
+
             if path.startswith("/api/jobs/") and path.endswith("/status"):
-                if not self._check_header_token():
+                if not self._is_authenticated_get(parsed.query):
                     self._send_json(403, {"error": "Forbidden"})
                     return
                 ctx.mark_ping()
@@ -835,7 +1024,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path.startswith("/artifacts/"):
-                if not (self._check_header_token() or self._check_query_token(parsed.query)):
+                if not self._is_authenticated_get(parsed.query):
                     self._send_json(403, {"error": "Forbidden"})
                     return
                 parts = path.split("/")
@@ -901,11 +1090,23 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
             if not self._valid_host():
                 self._send_json(403, {"error": "Invalid Host header"})
                 return
-            if not self._check_header_token():
+            if not self._is_authenticated_post():
                 self._send_json(403, {"error": "Forbidden"})
                 return
             ctx.mark_ping()
             path = urllib.parse.urlsplit(self.path).path
+
+            if path == "/api/prefs":
+                data = self._read_body(64 * 1024)
+                if data is None:
+                    return
+                try:
+                    saved = _save_prefs(json.loads(data.decode("utf-8")))
+                except Exception as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(200, saved)
+                return
 
             if path == "/api/ping":
                 self._send_json(200, {"ok": True})
@@ -926,28 +1127,34 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/upload":
-                data = self._read_body(MAX_UPLOAD_BYTES)
-                if data is None:
+                if not ctx._upload_sem.acquire(blocking=False):
+                    self._send_json(429, {"error": "Уже выполняется загрузка другого файла. Повторите через секунду."})
                     return
                 try:
-                    raw_name = self.headers.get("X-File-Name") or "document.pdf"
-                    doc_name = _sanitize_doc_name(raw_name, "document.pdf")
-                    ext = Path(doc_name).suffix.lower() or ".pdf"
-                    if ext == ".pdf":
-                        if not data.startswith(b"%PDF-"):
-                            self._send_json(400, {"error": "Файл не является корректным PDF (нет заголовка %PDF-)"})
-                            return
-                    elif ext in SUPPORTED_IMAGE_EXTS:
-                        if not _is_valid_image_bytes(data):
-                            self._send_json(400, {"error": "Файл не является корректным изображением"})
-                            return
-                    else:
-                        self._send_json(400, {"error": "Поддерживаются только PDF и изображения (.png, .jpg, .webp, .bmp, .tif)"})
+                    data = self._read_body(MAX_UPLOAD_BYTES)
+                    if data is None:
                         return
-                    job = ctx.create_job(doc_name, data, input_ext=ext)
-                except Exception as exc:
-                    self._send_json(400, {"error": str(exc)})
-                    return
+                    try:
+                        raw_name = self.headers.get("X-File-Name") or "document.pdf"
+                        doc_name = _sanitize_doc_name(raw_name, "document.pdf")
+                        ext = Path(doc_name).suffix.lower() or ".pdf"
+                        if ext == ".pdf":
+                            if not data.startswith(b"%PDF-"):
+                                self._send_json(400, {"error": "Файл не является корректным PDF (нет заголовка %PDF-)"})
+                                return
+                        elif ext in SUPPORTED_IMAGE_EXTS:
+                            if not _is_valid_image_bytes(data):
+                                self._send_json(400, {"error": "Файл не является корректным изображением"})
+                                return
+                        else:
+                            self._send_json(400, {"error": "Поддерживаются только PDF и изображения (.png, .jpg, .webp, .bmp, .tif)"})
+                            return
+                        job = ctx.create_job(doc_name, data, input_ext=ext)
+                    except Exception as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                finally:
+                    ctx._upload_sem.release()
                 self._send_json(
                     200,
                     {"job_id": job.job_id, "doc_name": job.doc_name, "total_pages": job.total_pages},
@@ -955,17 +1162,25 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/upload-images":
-                data = self._read_body(MAX_BATCH_UPLOAD_BYTES)
-                if data is None:
+                if not ctx._upload_sem.acquire(blocking=False):
+                    self._send_json(429, {"error": "Уже выполняется загрузка другого пакета. Повторите через секунду."})
                     return
                 try:
-                    items = _parse_batch_images_payload(data)
-                    raw_name = self.headers.get("X-File-Name") or f"Фото ({len(items)} листов)"
-                    doc_name = _sanitize_doc_name(raw_name, f"Фото ({len(items)} листов)")
-                    job = ctx.create_batch_image_job(doc_name, items)
-                except Exception as exc:
-                    self._send_json(400, {"error": str(exc)})
-                    return
+                    data = self._read_body(MAX_BATCH_UPLOAD_BYTES)
+                    if data is None:
+                        return
+                    try:
+                        items = _parse_batch_images_payload(data)
+                        del data
+                        raw_name = self.headers.get("X-File-Name") or f"Фото ({len(items)} листов)"
+                        doc_name = _sanitize_doc_name(raw_name, f"Фото ({len(items)} листов)")
+                        job = ctx.create_batch_image_job(doc_name, items)
+                        del items
+                    except Exception as exc:
+                        self._send_json(400, {"error": str(exc)})
+                        return
+                finally:
+                    ctx._upload_sem.release()
                 self._send_json(
                     200,
                     {"job_id": job.job_id, "doc_name": job.doc_name, "total_pages": job.total_pages},
@@ -1074,6 +1289,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=0, help="Port (0 = ephemeral free port)")
     parser.add_argument("--no-browser", action="store_true", help="Start server without opening a window")
     parser.add_argument("--idle-timeout", type=int, default=60, help="Auto-shutdown idle seconds (0 disables)")
+    parser.add_argument(
+        "--low-mem",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Memory profile for 8 GB PCs: auto (default), on, off",
+    )
+    parser.add_argument("--version", action="version", version=f"smetchik-studio {APP_VERSION}")
     args = parser.parse_args(argv)
 
     if args.host not in ("127.0.0.1", "localhost"):
@@ -1083,7 +1305,7 @@ def main(argv: list[str] | None = None) -> int:
     _sweep_stale_temp_dirs()
     temp_root = Path(tempfile.mkdtemp(prefix="sm_st_"))
     token = secrets.token_urlsafe(32)
-    ctx = StudioContext(temp_root=temp_root, token=token, idle_timeout=args.idle_timeout)
+    ctx = StudioContext(temp_root=temp_root, token=token, idle_timeout=args.idle_timeout, low_mem=args.low_mem)
     atexit.register(ctx.shutdown_all)
 
     server = ThreadingHTTPServer((args.host, args.port), _make_handler(ctx))
@@ -1096,7 +1318,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx.port = server.server_address[1]
     url = f"http://{args.host}:{ctx.port}/?token={token}"
 
-    print(f"Smetchik Studio running offline at http://{args.host}:{ctx.port}/", flush=True)
+    print(f"Smetchik Studio {APP_VERSION} running offline at http://{args.host}:{ctx.port}/ ({ctx.mem_profile.reason})", flush=True)
     if not args.no_browser:
         _launch_app_window(url, temp_root / "browser_profile")
     else:
@@ -1106,8 +1328,13 @@ def main(argv: list[str] | None = None) -> int:
         def _watchdog() -> None:
             while not ctx.stopping:
                 time.sleep(3)
+                now = time.monotonic()
                 if ctx.client_seen and not ctx.has_running_job():
-                    if time.monotonic() - ctx.last_ping > args.idle_timeout:
+                    if now - ctx.last_ping > args.idle_timeout:
+                        server.shutdown()
+                        break
+                elif not ctx.client_seen and not args.no_browser:
+                    if now - ctx.started_at > FIRST_CLIENT_TIMEOUT_SEC:
                         server.shutdown()
                         break
 

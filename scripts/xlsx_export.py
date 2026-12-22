@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
-_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _FORMULA_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -237,7 +237,12 @@ def _aggregate_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]
                     str(p)
                     for p in sorted(
                         g["pages"],
-                        key=lambda p: (0, int(p), "") if isinstance(p, int) or (isinstance(p, str) and p.isdigit()) else (1, 0, str(p)),
+                        key=lambda p: (
+                            (0, int(p), "")
+                            if (isinstance(p, int) and not isinstance(p, bool))
+                            or (isinstance(p, str) and p.isascii() and p.isdigit())
+                            else (1, 0, str(p))
+                        ),
                     )
                 ),
                 "count": g["count"],

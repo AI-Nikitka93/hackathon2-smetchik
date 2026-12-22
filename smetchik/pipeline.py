@@ -1,6 +1,7 @@
 """End-to-end deterministic offline PDF -> answer.json pipeline (fast full-table OCR)."""
 from __future__ import annotations
 
+import gc
 import json
 import math
 import os
@@ -14,6 +15,7 @@ import cv2
 import numpy as np
 
 from .classifier import classify_table, is_title_block_row
+from .memory import resolve_memory_profile
 from .ocr_engine import DEFAULT_MODELS_DIR, LocalOCREngine, OCRBox, _pad_white, _trim_cell_borders, ink_alignment
 from .parsers import (
     ParsedRow,
@@ -244,13 +246,16 @@ def run_pipeline(
     use_tesseract: bool = False,
     independent_pages: bool = False,
     backend: str = "onnxruntime",
+    low_mem: bool | str = "off",
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
+    mem_profile = resolve_memory_profile(low_mem)
     ocr = LocalOCREngine(
         models_dir=models_dir,
         num_threads=num_threads,
         use_tesseract=use_tesseract,
         backend=backend,
+        low_mem=mem_profile.low_mem,
     )
 
     dbg = Path(debug_dir) if debug_dir else None
@@ -339,16 +344,30 @@ def run_pipeline(
         for lp in iter_pdf_pages(pdf_path, render_dpi=render_dpi):
             if independent_pages:
                 _reset_state()
+            page_img = lp.image
+            if mem_profile.low_mem and page_img is not None and page_img.size > 0:
+                ph, pw = page_img.shape[:2]
+                if ph * pw > mem_profile.max_page_pixels:
+                    sc = math.sqrt(mem_profile.max_page_pixels / float(ph * pw))
+                    page_img = cv2.resize(
+                        page_img,
+                        (max(1, int(round(pw * sc))), max(1, int(round(ph * sc)))),
+                        interpolation=cv2.INTER_AREA,
+                    )
             page_mat_start = len(all_materials)
             page_wrk_start = len(all_works)
             pt0 = time.perf_counter()
             prep = preprocess_page(
-                lp.image,
+                page_img,
                 detect_boxes=ocr.detect_boxes,
                 recognize_crop=ocr.recognize_line,
                 cls_predict=ocr.classify_orientation,
                 doc_ori_predict=ocr.classify_page_orientation,
             )
+            page_img = None
+            lp_num = lp.page_num
+            lp_source = lp.source
+            del lp
             img = prep.image
             page_has_color = _page_has_chroma(img)
             tables = detect_tables(img)
@@ -367,8 +386,8 @@ def run_pipeline(
                         )
 
             page_info: dict[str, Any] = {
-                "page": lp.page_num,
-                "source": lp.source,
+                "page": lp_num,
+                "source": lp_source,
                 "rotation_cw": prep.rotation_cw,
                 "skew_deg": round(prep.skew_deg, 3),
                 "tables_found": len(tables),
@@ -377,8 +396,11 @@ def run_pipeline(
             if not tables:
                 _reset_state()
                 if verbose:
-                    print(f"[P{lp.page_num}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} no table ({time.perf_counter()-pt0:.2f}s)")
+                    print(f"[P{lp_num}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} no table ({time.perf_counter()-pt0:.2f}s)")
                 debug_log.append(page_info)
+                del img, prep, tables
+                if mem_profile.gc_per_page:
+                    gc.collect()
                 continue
 
             tb_text = extract_title_block_text(img, ocr.detect_and_recognize)
@@ -425,20 +447,20 @@ def run_pipeline(
                     page_info.setdefault("tables", []).append(t_info)
 
                 if dbg is not None:
-                    vis = _draw_debug_overlay(img, table, cls.kind, lp.page_num)
+                    vis = _draw_debug_overlay(img, table, cls.kind, lp_num)
                     scale = min(1.0, 1800.0 / float(max(vis.shape[:2])))
                     if scale < 1.0:
                         vis = cv2.resize(vis, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
                     ok, encoded = cv2.imencode(".png", vis)
                     if not ok:
-                        raise RuntimeError(f"Failed to encode debug PNG for page {lp.page_num}")
-                    _record_debug_bytes(f"page_{lp.page_num}{suffix}_{cls.kind}.png", encoded.tobytes())
+                        raise RuntimeError(f"Failed to encode debug PNG for page {lp_num}")
+                    _record_debug_bytes(f"page_{lp_num}{suffix}_{cls.kind}.png", encoded.tobytes())
 
                 if cls.kind not in ("materials", "works"):
                     _reset_state()
                     if verbose:
                         print(
-                            f"[P{lp.page_num}{suffix}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
+                            f"[P{lp_num}{suffix}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
                             f"{table.n_rows}x{table.n_cols} -> IGNORE ({cls.reason}) ({time.perf_counter()-pt0:.2f}s)"
                         )
                     continue
@@ -590,10 +612,10 @@ def run_pipeline(
                 if dbg is not None:
                     raw_dump = [[c.text for c in r.cells] for r in raw_rows]
                     _record_debug_text(
-                        f"page_{lp.page_num}{suffix}_{cls.kind}_cells.json",
+                        f"page_{lp_num}{suffix}_{cls.kind}_cells.json",
                         json.dumps(
                             {
-                                "page": lp.page_num,
+                                "page": lp_num,
                                 "table_index": t_idx,
                                 "kind": cls.kind,
                                 "reason": cls.reason,
@@ -612,7 +634,7 @@ def run_pipeline(
                     prev_emitted_before = prev_carry_emitted_count
                     mats, carry_materials_group = parse_materials_table(
                         raw_rows,
-                        lp.page_num,
+                        lp_num,
                         col_roles,
                         cls.header_rows,
                         carry_over_items=carry_materials_group if had_carry else None,
@@ -641,7 +663,7 @@ def run_pipeline(
                         pending_dash_subitem,
                     ) = parse_works_table(
                         raw_rows,
-                        lp.page_num,
+                        lp_num,
                         col_roles,
                         cls.header_rows,
                         parent_work=active_work_parent,
@@ -665,7 +687,7 @@ def run_pipeline(
 
                 if verbose:
                     print(
-                        f"[P{lp.page_num}{suffix}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
+                        f"[P{lp_num}{suffix}] rot={prep.rotation_cw} skew={prep.skew_deg:.2f} "
                         f"{table.n_rows}x{table.n_cols} -> {cls.kind.upper()} ({extracted_count} rows) "
                         f"({time.perf_counter()-pt0:.2f}s)"
                     )
@@ -676,6 +698,9 @@ def run_pipeline(
                     all_works[page_wrk_start:],
                 )
             debug_log.append(page_info)
+            del img, prep, tables
+            if mem_profile.gc_per_page:
+                gc.collect()
 
     except Exception:
         aborted = True
