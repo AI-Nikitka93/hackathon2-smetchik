@@ -191,6 +191,22 @@ python -m venv .venv
   - `openvino --threads 4`: **`10.99 s`** (`4.66×`), Peak RAM `2804.2 MiB`.
 - **Сеть и LLM:** не используются (подтверждено тестами `test_offline_socket_guard`, `test_full_e2e_offline_socket_guard` и `test_e2e_offline_sys_audithook`). Документ не покидает машину.
 
+## История проекта
+
+Путь от первого прототипа (`124–131 s` на 1 потоке) до стабильного портативного **Windows EXE** с экономией памяти **`−42.4%`** и **`99` автотестами** занял 3 дня (полный журнал — в **[CHANGELOG.md](CHANGELOG.md)**, инженерные детали — в **[SOLUTION.md](SOLUTION.md)**):
+
+```mermaid
+flowchart LR
+    P["Прототип · 20 дек"] --> V10["v1.0.0 · Studio"] --> V11["v1.1.0 · 0 AGPL"] --> V12["v1.2.0 · 62 НРР-2022"] --> V13["v1.3.0 Latest · EXE"]
+```
+
+| Версия | Дата | Диск / Архив | Время (4 потока) | Пик ОЗУ | Тесты | Ключевой результат |
+| :--- | :--- | ---: | ---: | ---: | ---: | :--- |
+| **[`v1.3.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)** *(Latest)* | 2026-12-22 | `124.50 MiB` *(ZIP)* | `25.66 s` · `21.14 s` *(8 ГБ)* | **`901.7 MiB`** *(−42.4%)* | **`99`** | Portable EXE без Python, Slice A/B, потоковые загрузки |
+| [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) | 2026-12-21 | `321.0 MiB` *(`.venv`)* | `25.64 s` | `1550.5 MiB` | `93` | 62 сборника НРР-2022 РБ, печати/тени, `1280×800` UI |
+| [`v1.1.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) | 2026-12-21 | `321.0 MiB` *(−45.9%)* | `25.64 s` *(16.33 s на 8 т.)* | `1550.5 MiB` | `83` | Удалён `pymupdf` (`AGPL-3.0`), `PP-LCNet`, `OpenVINO` |
+| [`v1.0.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0) | 2026-12-21 | `593.8 MiB` *(`.venv`)* | `51.25 s` *(1 поток)* | `1665.7 MiB` | `77` | 100% офлайн PDF/фото → `answer.json`, Smetchik Studio |
+
 ## Обновление и удаление
 
 - **Обновление:** выполните `git pull` (или распакуйте новый релиз поверх), затем повторите `.venv/bin/python -m pip install -r requirements.lock` и `.venv/bin/python scripts/download_models.py` (на Windows — `.venv\Scripts\python`).
