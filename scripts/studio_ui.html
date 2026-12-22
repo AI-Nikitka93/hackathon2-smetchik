@@ -7,6 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none'%3E%3Crect x='1' y='1' width='16' height='16' rx='2.5' stroke='%23115A8C' stroke-width='1.8'/%3E%3Cline x1='1' y1='6' x2='17' y2='6' stroke='%23115A8C' stroke-width='1.4'/%3E%3Cline x1='6.5' y1='6' x2='6.5' y2='17' stroke='%23115A8C' stroke-width='1.4'/%3E%3Cline x1='12' y1='6' x2='12' y2='17' stroke='%23115A8C' stroke-width='1.4'/%3E%3C/svg%3E" />
 <style>
   :root {
+    color-scheme: light;
     --bg-app: hsl(214, 16%, 94%);
     --bg-panel: hsl(214, 20%, 98%);
     --bg-elev: hsl(0, 0%, 100%);
@@ -54,6 +55,7 @@
   }
 
   html[data-theme="dark"] {
+    color-scheme: dark;
     --bg-app: hsl(218, 22%, 11%);
     --bg-panel: hsl(217, 20%, 14%);
     --bg-elev: hsl(217, 20%, 17%);
@@ -75,7 +77,7 @@
     --ok-tint: hsla(152, 56%, 45%, 0.16);
     --warn: hsl(36, 92%, 62%);
     --warn-tint: hsla(36, 85%, 50%, 0.16);
-    --err: hsl(4, 82%, 66%);
+    --err: hsl(4, 84%, 71%);
     --err-tint: hsla(4, 75%, 55%, 0.16);
     --hud-bg: hsla(218, 26%, 7%, 0.90);
     --hud-ink: hsl(214, 24%, 94%);
@@ -230,12 +232,14 @@
   }
   .btn-sm { height: 28px; padding: 0 var(--sp-2); font-size: 12px; }
   .btn-lg { min-height: 44px; padding: 0 var(--sp-6); font-size: 13.5px; font-weight: 600; }
-  .btn.active {
+  .btn.active,
+  .btn.active:hover:not(:disabled) {
     background: var(--accent-tint);
     border-color: var(--accent);
     color: var(--accent);
   }
-  .btn.warn-active {
+  .btn.warn-active,
+  .btn.warn-active:hover:not(:disabled) {
     background: var(--warn-tint);
     border-color: var(--warn);
     color: var(--warn);
@@ -498,13 +502,20 @@
   .scan-toolbar {
     min-height: 40px;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     align-items: center;
     gap: var(--sp-1);
     padding: var(--sp-1) var(--sp-2);
     background: var(--bg-panel);
     border-bottom: 1px solid var(--line);
   }
+  .scan-toolbar .btn-sm {
+    height: 26px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .scan-toolbar .zoom-val { min-width: 36px; font-size: 11px; }
   .zoom-val {
     min-width: 44px;
     text-align: center;
@@ -536,17 +547,103 @@
     user-select: none;
   }
   .scan-viewport.panning { cursor: grabbing; }
-  .scan-viewport.flash { box-shadow: inset 0 0 0 2px var(--accent); }
-  .scan-img {
+  .scan-stage {
     position: absolute;
     left: 0;
     top: 0;
     transform-origin: 0 0;
+  }
+  .scan-stage.animating {
+    transition: transform 240ms var(--ease);
+  }
+  .scan-img {
+    display: block;
     background: #FFFFFF;
     border: 1px solid var(--line-strong);
     max-width: none;
     pointer-events: none;
   }
+  .scan-overlay {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .scan-viewport.has-row-hover {
+    cursor: pointer;
+  }
+  .tb-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--line);
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+  .ov-veil {
+    fill: hsla(216, 30%, 14%, 0.08);
+    transition: opacity 180ms var(--ease);
+  }
+  html[data-theme="dark"] .ov-veil {
+    fill: hsla(216, 30%, 14%, 0.09);
+  }
+  .ov-table-frame {
+    fill: none;
+    stroke: hsla(206, 78%, 35%, 0.26);
+    stroke-width: 1;
+    stroke-dasharray: 5 4;
+  }
+  .ov-row-hover {
+    fill: hsla(206, 84%, 46%, 0.09);
+    stroke: hsla(206, 84%, 42%, 0.48);
+    stroke-width: 1;
+  }
+  .ov-row-context {
+    fill: hsla(206, 78%, 44%, 0.06);
+    stroke: hsla(206, 78%, 38%, 0.55);
+    stroke-width: 1.25;
+    stroke-dasharray: 5 3;
+  }
+  .ov-row-primary {
+    fill: hsla(206, 86%, 44%, 0.14);
+    stroke: hsl(206, 82%, 36%);
+    stroke-width: 1.6;
+  }
+  .ov-row-primary.warn {
+    fill: hsla(33, 92%, 50%, 0.18);
+    stroke: hsl(33, 88%, 38%);
+  }
+  .ov-row-bar {
+    fill: hsl(206, 82%, 36%);
+  }
+  .ov-row-bar.warn {
+    fill: hsl(33, 88%, 38%);
+  }
+  .ov-bracket {
+    fill: none;
+    stroke: hsl(206, 82%, 32%);
+    stroke-width: 2.2;
+    stroke-linecap: square;
+  }
+  .ov-bracket.warn {
+    stroke: hsl(33, 88%, 34%);
+  }
+  .ov-cell-focus {
+    fill: hsla(33, 96%, 52%, 0.22);
+    stroke: hsl(28, 92%, 40%);
+    stroke-width: 2;
+  }
+  @keyframes ovPulse {
+    0% { opacity: 0.35; }
+    45% { opacity: 1; }
+    100% { opacity: 1; }
+  }
+  .ov-pulse {
+    animation: ovPulse 260ms var(--ease);
+  }
+  .scan-viewport.flash { box-shadow: inset 0 0 0 2px var(--accent); }
   .scan-empty {
     position: absolute;
     inset: 0;
@@ -748,12 +845,18 @@
   }
   table.grid {
     width: 100%;
-    min-width: 640px;
+    min-width: 0;
     border-collapse: collapse;
     table-layout: fixed;
     font-size: 12.5px;
   }
-  table.grid.has-cost { min-width: 860px; }
+  table.grid.has-cost { min-width: 0; font-size: 12px; }
+  table.grid.has-cost thead th,
+  table.grid.has-cost tbody td { padding: 4px 5px; }
+  select option {
+    background: var(--bg-elev);
+    color: var(--ink-1);
+  }
   table.grid thead th {
     position: sticky;
     top: 0;
@@ -865,6 +968,9 @@
     background: var(--ok);
     border-color: var(--ok);
     color: #FFFFFF;
+  }
+  html[data-theme="dark"] .check-btn.checked {
+    color: hsl(218, 24%, 9%);
   }
   .anom-badge {
     display: inline-flex;
@@ -1213,7 +1319,7 @@
       <div class="drop-actions">
         <button class="btn btn-primary btn-lg" id="btnWelcomePick" type="button">Выбрать PDF или фото</button>
       </div>
-      <span class="drop-hint">или перетащите .pdf либо пачку фото (.jpg, .png, .webp) · PDF до 100 МБ, пачка до 150 МБ</span>
+      <span class="drop-hint">или перетащите .pdf либо пачку фото (.jpg, .png, .webp, .bmp, .tif) · PDF до 100&nbsp;МБ, пачка до 150&nbsp;МБ</span>
     </section>
 
     <aside class="spec-col" aria-label="Порядок работы">
@@ -1261,10 +1367,17 @@
       <button class="btn btn-sm" id="btnZoomIn" title="Увеличить">+</button>
       <button class="btn btn-sm" id="btnZoomFit">По ширине</button>
       <button class="btn btn-sm" id="btnZoomReset">1:1</button>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <button class="btn btn-sm active" id="btnHighlightToggle" type="button" aria-pressed="true" title="Подсветка выбранной строки и ячейки на скане (клавиша H)">Прицел</button>
+      <button class="btn btn-sm active" id="btnAutoFocus" type="button" aria-pressed="true" title="Плавно прокручивать скан к выбранной строке">Фокус</button>
+      <button class="btn btn-sm" id="btnGridToggle" type="button" aria-pressed="false" title="Показать или скрыть сетку распознавания OCR (клавиша G)">Сетка</button>
       <span class="scan-kind-badge" id="scanKindBadge">Лист —</span>
     </div>
     <div class="scan-viewport" id="scanViewport">
-      <img class="scan-img" id="scanImg" alt="" style="display:none" />
+      <div class="scan-stage" id="scanStage" style="display:none">
+        <img class="scan-img" id="scanImg" alt="" />
+        <svg class="scan-overlay" id="scanOverlay" aria-hidden="true"></svg>
+      </div>
       <div class="scan-empty" id="scanEmpty">
         <strong>Нет обнаруженной таблицы на этом листе</strong>
         <span>Выберите страницу с меткой М (материалы) или Р (работы) на ленте ниже.</span>
@@ -1274,7 +1387,7 @@
     <div class="filmstrip" id="filmstrip"></div>
   </section>
 
-  <div class="sash" id="sash" title="Потяните для изменения ширины панелей"></div>
+  <div class="sash" id="sash" role="separator" aria-orientation="vertical" title="Потяните для изменения ширины панелей"></div>
 
   <!-- Right Spreadsheet Pane -->
   <section class="grid-pane">
@@ -1326,7 +1439,7 @@
 
     <footer class="grid-footer">
       <span id="footerStats">Проверено 0 / 0 · Правок 0</span>
-      <span class="footer-hint">Клик — открыть лист · 2× клик — исправить · Пробел — проверено</span>
+      <span class="footer-hint">Клик ↔ скан · 2× клик — правка · Пробел — ✓</span>
       <span class="footer-total" id="footerTotal"></span>
     </footer>
   </section>
@@ -1349,8 +1462,8 @@
       <dt>Память ПК</dt><dd class="mono" id="aboutRam">—</dd>
     </dl>
     <div class="modal-row">
-      <label for="lowMemSel">Режим памяти (для 8 ГБ ОЗУ):</label>
-      <select id="lowMemSel">
+      <label for="lowMemSel">Режим памяти (для 8&nbsp;ГБ ОЗУ):</label>
+      <select class="select-sm" id="lowMemSel">
         <option value="auto">Авто</option>
         <option value="on">Экономный (8 ГБ)</option>
         <option value="off">Полный (16+ ГБ)</option>
@@ -1397,18 +1510,27 @@
     startedAt: 0,
     events: [],
     overlays: [],
+    tableGeom: {},
+    sourceMap: { materials: [], works: [] },
     summary: {},
     rawAnswerJson: "",
     materials: [],
     works: [],
     unresolved: [],
     nextRowSeq: 1,
+    dirty: false,
     auditLog: [],
     undoStack: [],
     redoStack: [],
     tab: "materials",
     selectedPage: 1,
+    selectedTableFile: null,
     selectedRowKey: null,
+    activeEditField: null,
+    hoverHit: null,
+    showHighlight: true,
+    autoFocus: true,
+    showOcrGrid: false,
     search: "",
     pageFilter: "",
     unitFilter: "",
@@ -1461,10 +1583,15 @@
     btnZoomIn: $("btnZoomIn"),
     btnZoomFit: $("btnZoomFit"),
     btnZoomReset: $("btnZoomReset"),
+    btnHighlightToggle: $("btnHighlightToggle"),
+    btnAutoFocus: $("btnAutoFocus"),
+    btnGridToggle: $("btnGridToggle"),
     zoomVal: $("zoomVal"),
     scanKindBadge: $("scanKindBadge"),
     scanViewport: $("scanViewport"),
+    scanStage: $("scanStage"),
     scanImg: $("scanImg"),
+    scanOverlay: $("scanOverlay"),
     scanEmpty: $("scanEmpty"),
     scanHud: $("scanHud"),
     filmstrip: $("filmstrip"),
@@ -1571,11 +1698,17 @@
       if (el.aboutCopy) el.aboutCopy.textContent = info.copyright || "© 2026 AI_Nikitka93 — Кизевич Никита.";
       if (el.aboutLic) el.aboutLic.textContent = `${info.license || "MIT"} (без LLM, 100% офлайн)`;
       if (el.aboutRam) {
-        const tot = info.total_ram_gib != null ? `${info.total_ram_gib} ГБ` : "—";
-        const avail = info.available_ram_gib != null ? `${info.available_ram_gib} ГБ своб.` : "";
+        const tot = info.total_ram_gib != null ? `${info.total_ram_gib}\u00A0ГБ` : "—";
+        const avail = info.available_ram_gib != null ? ` · ${info.available_ram_gib}\u00A0ГБ своб.` : "";
         const modeTxt = info.low_mem_active ? "экономный" : "полный";
-        const thrTxt = info.ocr_threads ? ` · ${info.ocr_threads} пот.` : "";
-        el.aboutRam.textContent = `${tot} ${avail} · ${modeTxt}${thrTxt}`;
+        const thrTxt = info.ocr_threads ? ` · ${info.ocr_threads}\u00A0пот.` : "";
+        el.aboutRam.textContent = `${tot}${avail} · ${modeTxt}${thrTxt}`;
+      }
+      if (Array.isArray(info.valid_units)) {
+        for (const u of info.valid_units) {
+          const norm = String(u || "").trim().toLowerCase().replace(/\.$/, "");
+          if (norm) VALID_UNITS.add(norm);
+        }
       }
       if (el.lowMemSel && info.low_mem_mode) el.lowMemSel.value = info.low_mem_mode;
     } catch (_err) {}
@@ -1615,6 +1748,7 @@
     state.undoStack.push(action);
     if (state.undoStack.length > 200) state.undoStack.shift();
     state.redoStack.length = 0;
+    state.dirty = true;
     updateUndoButtons();
   }
 
@@ -1818,10 +1952,12 @@
     return flags;
   }
 
-  function decorateRows(arr, section) {
+  function decorateRows(arr, section, sourceSpans) {
+    const spansArr = Array.isArray(sourceSpans) ? sourceSpans : [];
     return (arr || []).map((r, idx) => ({
       _id: `${section[0]}_${idx}`,
       _section: section,
+      _spans: Array.isArray(spansArr[idx]?.spans) ? spansArr[idx].spans : [],
       page: Number(r.page) || 1,
       pos: section === "materials" ? String(r.pos ?? "") : "",
       name: String(r.name ?? ""),
@@ -1832,6 +1968,7 @@
       status: "auto",
       edited: false,
       orig: {
+        pos: section === "materials" ? String(r.pos ?? "") : "",
         name: String(r.name ?? ""),
         mark: section === "materials" ? String(r.mark ?? "") : "",
         unit: String(r.unit ?? ""),
@@ -1846,6 +1983,9 @@
       _id: `u_${state.nextRowSeq++}`,
       section: r.section === "works" ? "works" : "materials",
       page: Number(r.page) || 1,
+      table_index: Number.isInteger(r.table_index) ? r.table_index : 0,
+      table_file: String(r.table_file || ""),
+      row_index: Number.isInteger(r.row_index) ? r.row_index : -1,
       pos: String(r.pos ?? ""),
       name: String(r.name ?? ""),
       mark: String(r.mark ?? ""),
@@ -1864,18 +2004,30 @@
     });
   }
 
+  function normAggText(val) {
+    return String(val ?? "").replace(/\s+/g, " ").trim().toLowerCase().replace(/ё/g, "е");
+  }
+
+  function normAggUnit(val) {
+    return normAggText(val).replace(/²/g, "2").replace(/³/g, "3").replace(/\.+$/, "");
+  }
+
   function aggregateMaterials() {
     const map = new Map();
     for (const r of state.materials) {
-      const key = `${r.name.trim().toLowerCase()}|${r.mark.trim().toLowerCase()}|${r.unit.trim().toLowerCase()}`;
+      const name = String(r.name ?? "").replace(/\s+/g, " ").trim();
+      const mark = String(r.mark ?? "").replace(/\s+/g, " ").trim();
+      const unit = String(r.unit ?? "").replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+      const key = `${normAggText(name)}|${normAggText(mark)}|${normAggUnit(unit)}`;
       if (!map.has(key)) {
         map.set(key, {
-          name: r.name.trim(),
-          mark: r.mark.trim(),
-          unit: r.unit.trim(),
+          name,
+          mark,
+          unit,
           qty: 0,
           priceW: 0,
           priceQ: 0,
+          hasUnpriced: false,
           pages: new Set(),
           count: 0,
         });
@@ -1885,20 +2037,28 @@
       g.qty += q;
       g.count += 1;
       g.pages.add(r.page);
-      if (r.price !== null && Number.isFinite(Number(r.price))) {
+      if (r.price !== null && r.price !== undefined && Number.isFinite(Number(r.price))) {
         g.priceW += Number(r.price) * q;
         g.priceQ += q;
+      } else {
+        g.hasUnpriced = true;
       }
     }
-    return Array.from(map.values()).map((g) => ({
-      name: g.name,
-      mark: g.mark,
-      unit: g.unit,
-      qty: Math.round(g.qty * 1e6) / 1e6,
-      price: g.priceQ > 0 ? Math.round((g.priceW / g.priceQ) * 100) / 100 : null,
-      pages: Array.from(g.pages).sort((a, b) => a - b).join(", "),
-      count: g.count,
-    }));
+    return Array.from(map.values()).map((g) => {
+      const hasPriced = g.priceQ > 0;
+      const isPartial = hasPriced && g.hasUnpriced;
+      return {
+        name: g.name,
+        mark: g.mark,
+        unit: g.unit,
+        qty: Math.round(g.qty * 1e6) / 1e6,
+        price: isPartial ? null : (hasPriced ? Math.round((g.priceW / g.priceQ) * 100) / 100 : null),
+        pricedSum: hasPriced ? Math.round(g.priceW * 100) / 100 : 0,
+        isPartial,
+        pages: Array.from(g.pages).sort((a, b) => a - b).join(", "),
+        count: g.count,
+      };
+    });
   }
 
   function fmtNum(v, decimals = 2) {
@@ -1943,7 +2103,21 @@
   }
 
   function hasUnsavedChanges() {
-    return state.auditLog.length > 0;
+    return !!state.dirty;
+  }
+
+  async function readErrorMessage(resp, fallback) {
+    try {
+      const txt = await resp.text();
+      if (!txt) return `${fallback} (HTTP ${resp.status})`;
+      try {
+        const obj = JSON.parse(txt);
+        if (obj && typeof obj.error === "string" && obj.error.trim()) return obj.error.trim();
+      } catch (_jsonErr) {}
+      return txt.slice(0, 200);
+    } catch (_err) {
+      return `${fallback} (HTTP ${resp.status})`;
+    }
   }
 
   function confirmReplaceDocument(actionLabel) {
@@ -1951,7 +2125,10 @@
       return window.confirm(`Идёт распознавание. Остановить его и ${actionLabel}?`);
     }
     if (hasUnsavedChanges()) {
-      return window.confirm(`Есть несохранённые ручные правки (${state.auditLog.length}). Продолжить и ${actionLabel}?`);
+      const msg = state.auditLog.length > 0
+        ? `Есть несохранённые ручные правки (${state.auditLog.length}).`
+        : "Есть несохранённые изменения.";
+      return window.confirm(`${msg} Продолжить и ${actionLabel}?`);
     }
     return true;
   }
@@ -2022,11 +2199,11 @@
           },
           body: file,
         });
-        const data = await resp.json();
         if (!resp.ok) {
-          failJob(data.error || "Ошибка загрузки PDF");
+          failJob(await readErrorMessage(resp, "Ошибка загрузки PDF"));
           return;
         }
+        const data = await resp.json();
         state.jobId = data.job_id;
         state.totalPages = data.total_pages || 0;
         renderPipeline();
@@ -2052,11 +2229,11 @@
           },
           body: file,
         });
-        const data = await resp.json();
         if (!resp.ok) {
-          failJob(data.error || "Ошибка загрузки изображения");
+          failJob(await readErrorMessage(resp, "Ошибка загрузки изображения"));
           return;
         }
+        const data = await resp.json();
         state.jobId = data.job_id;
         state.totalPages = data.total_pages || 0;
         renderPipeline();
@@ -2088,11 +2265,11 @@
         },
         body,
       });
-      const data = await resp.json();
       if (!resp.ok) {
-        failJob(data.error || "Ошибка загрузки пачки фото");
+        failJob(await readErrorMessage(resp, "Ошибка загрузки пачки фото"));
         return;
       }
+      const data = await resp.json();
       state.jobId = data.job_id;
       state.totalPages = data.total_pages || sorted.length;
       renderPipeline();
@@ -2123,11 +2300,14 @@
     state.status = "running";
     state.events = [];
     state.overlays = [];
+    state.tableGeom = {};
+    state.sourceMap = { materials: [], works: [] };
     state.summary = {};
     state.rawAnswerJson = "";
     state.materials = [];
     state.works = [];
     state.unresolved = [];
+    state.dirty = false;
     state.auditLog = [];
     state.undoStack = [];
     state.redoStack = [];
@@ -2136,7 +2316,10 @@
     if (state.tab === "unresolved") setActiveTab("materials");
     updateUndoButtons();
     state.selectedPage = 1;
+    state.selectedTableFile = null;
     state.selectedRowKey = null;
+    state.activeEditField = null;
+    state.hoverHit = null;
     state.editing = null;
     state.startedAt = performance.now();
     el.docBadge.textContent = name;
@@ -2171,35 +2354,46 @@
   }
 
   function startPolling() {
-    clearInterval(state.pollTimer);
+    clearTimeout(state.pollTimer);
     let pollErrors = 0;
+    const pollSeq = (state.pollSeq = (state.pollSeq || 0) + 1);
+    const scheduleNext = () => {
+      if (state.status === "running" && state.jobId && state.pollSeq === pollSeq) {
+        state.pollTimer = setTimeout(poll, 600);
+      }
+    };
     const poll = async () => {
-      if (!state.jobId) return;
+      if (!state.jobId || state.pollSeq !== pollSeq) return;
       try {
         const resp = await apiFetch(`/api/jobs/${encodeURIComponent(state.jobId)}/status`);
         if (!resp.ok) {
           pollErrors++;
           if (pollErrors >= 3) {
             failJob("Локальный сервер вернул ошибку при проверке статуса");
+            return;
           }
+          scheduleNext();
           return;
         }
         pollErrors = 0;
         const data = await resp.json();
+        if (state.pollSeq !== pollSeq) return;
         state.totalPages = data.total_pages || state.totalPages;
         state.events = data.events || [];
         state.overlays = data.overlays || [];
+        state.tableGeom = data.table_geom || {};
+        state.sourceMap = data.source_map || { materials: [], works: [] };
         state.summary = data.summary || {};
 
         if (data.status === "done") {
-          clearInterval(state.pollTimer);
+          clearTimeout(state.pollTimer);
           clearInterval(state.tickTimer);
           state.status = "done";
           el.btnCancelJob.style.display = "none";
           state.elapsed = data.elapsed_s || ((performance.now() - state.startedAt) / 1000);
           state.rawAnswerJson = data.raw_answer_json || "";
-          state.materials = decorateRows(data.result?.materials || [], "materials");
-          state.works = decorateRows(data.result?.works || [], "works");
+          state.materials = decorateRows(data.result?.materials || [], "materials", state.sourceMap.materials);
+          state.works = decorateRows(data.result?.works || [], "works", state.sourceMap.works);
           state.unresolved = decorateUnresolved(data.unresolved || []);
           el.pipelineTimer.textContent = `${Number(state.elapsed).toFixed(1)}s`;
           const unresNote = state.unresolved.length > 0 ? ` · ${state.unresolved.length} требуют ввода` : "";
@@ -2216,12 +2410,21 @@
           }
           if (state.tab === "materials" && state.materials.length > 0) {
             state.selectedPage = state.materials[0].page;
+            state.selectedRowKey = state.materials[0]._id;
+            const sp0 = primarySpanForRow(state.materials[0]);
+            state.selectedTableFile = sp0 ? sp0.table : null;
           } else if (state.tab === "works" && state.works.length > 0) {
             state.selectedPage = state.works[0].page;
+            state.selectedRowKey = state.works[0]._id;
+            const sp0 = primarySpanForRow(state.works[0]);
+            state.selectedTableFile = sp0 ? sp0.table : null;
           } else if (state.tab === "unresolved" && state.unresolved.length > 0) {
             state.selectedPage = state.unresolved[0].page;
+            state.selectedRowKey = state.unresolved[0]._id;
+            state.selectedTableFile = state.unresolved[0].table_file || null;
           } else {
             state.selectedPage = firstOverlay ? firstOverlay.page : 1;
+            state.selectedTableFile = firstOverlay ? firstOverlay.file : null;
           }
           renderPipeline();
           renderFilmstrip();
@@ -2233,7 +2436,7 @@
             showToast(`Распознано: ${state.materials.length} материалов, ${state.works.length} работ${unresNote} за ${Number(state.elapsed).toFixed(1)} сек`);
           }
         } else if (data.status === "error") {
-          clearInterval(state.pollTimer);
+          clearTimeout(state.pollTimer);
           clearInterval(state.tickTimer);
           state.status = "error";
           el.btnCancelJob.style.display = "none";
@@ -2253,16 +2456,18 @@
             state.selectedPage = state.overlays[0].page;
             renderScan(true);
           }
+          scheduleNext();
         }
       } catch (err) {
         pollErrors++;
         if (pollErrors >= 3) {
           failJob(`Потеряна связь с локальным сервером: ${err.message}`);
+          return;
         }
+        scheduleNext();
       }
     };
     poll();
-    state.pollTimer = setInterval(poll, 600);
   }
 
   // ── Rendering: Pipeline ──
@@ -2296,6 +2501,8 @@
     el.pipelineChips.querySelectorAll(".p-chip").forEach((c) => {
       const go = () => {
         state.selectedPage = Number(c.dataset.page);
+        state.selectedTableFile = null;
+        state.activeEditField = null;
         renderPipeline();
         renderFilmstrip();
         renderScan(true);
@@ -2306,10 +2513,363 @@
   }
 
   // ── Rendering: Filmstrip & Scan Viewer ──
-  function overlayForPage(pageNum) {
+  function primarySpanForRow(row) {
+    if (!row || !Array.isArray(row._spans) || !row._spans.length) return null;
+    return row._spans.find((s) => s.kind === "primary") || row._spans[0];
+  }
+
+  function overlayForPage(pageNum, preferredFile = null) {
+    if (preferredFile) {
+      const exact = state.overlays.find((o) => o.file === preferredFile);
+      if (exact) return exact;
+    }
     return state.overlays.find((o) => o.page === pageNum && (o.kind === "materials" || o.kind === "works"))
       || state.overlays.find((o) => o.page === pageNum)
       || null;
+  }
+
+  function overlayImageFile(ov) {
+    if (!ov) return "";
+    if (!state.showOcrGrid && ov.clean_file) return ov.clean_file;
+    return ov.file;
+  }
+
+  function currentActiveOverlay() {
+    return overlayForPage(state.selectedPage, state.selectedTableFile);
+  }
+
+  function activeHighlightTarget(ov) {
+    if (!ov) return null;
+    const key = state.selectedRowKey;
+    if (!key) return null;
+    const u = state.unresolved.find((x) => x._id === key);
+    if (u) {
+      if (u.row_index < 0) return null;
+      const uTable = u.table_file || ov.file;
+      if (u.table_file ? u.table_file !== ov.file : (u.page !== ov.page || u.section !== ov.kind)) return null;
+      return {
+        isUnresolved: true,
+        table: uTable,
+        primaryRows: [u.row_index],
+        contextRows: [],
+        focusField: state.activeEditField || "qty",
+        label: u.pos ? `Поз. ${u.pos} · ?` : `Стр. табл. ${u.row_index + 1} · ?`,
+      };
+    }
+    const r = state.materials.find((x) => x._id === key) || state.works.find((x) => x._id === key);
+    if (!r || !Array.isArray(r._spans) || !r._spans.length) return null;
+    const primaryRows = [];
+    const contextRows = [];
+    for (const sp of r._spans) {
+      if (sp.table !== ov.file) continue;
+      if (sp.kind === "primary") {
+        for (const ri of sp.rows || []) if (!primaryRows.includes(ri)) primaryRows.push(ri);
+      } else {
+        for (const ri of sp.rows || []) if (!contextRows.includes(ri)) contextRows.push(ri);
+      }
+    }
+    if (!primaryRows.length && !contextRows.length) return null;
+    return {
+      isUnresolved: false,
+      table: ov.file,
+      primaryRows: primaryRows.sort((a, b) => a - b),
+      contextRows: contextRows.filter((x) => !primaryRows.includes(x)).sort((a, b) => a - b),
+      focusField: state.activeEditField || null,
+      label: r.pos ? `Поз. ${r.pos} · ${fmtQty(r.qty)} ${r.unit}` : `${fmtQty(r.qty)} ${r.unit}`,
+    };
+  }
+
+  function rowSpanRectPx(geom, rowIndices, w, h) {
+    if (!geom || !Array.isArray(geom.row_cuts) || !rowIndices.length) return null;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const ri of rowIndices) {
+      if (ri < 0 || ri + 1 >= geom.row_cuts.length) continue;
+      const y1 = geom.row_cuts[ri] * h;
+      const y2 = geom.row_cuts[ri + 1] * h;
+      if (y1 < minY) minY = y1;
+      if (y2 > maxY) maxY = y2;
+    }
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY) || maxY <= minY) return null;
+    return {
+      x: geom.bbox[0] * w,
+      y: minY,
+      w: (geom.bbox[2] - geom.bbox[0]) * w,
+      h: maxY - minY,
+    };
+  }
+
+  function cellRectPx(geom, rowIndices, field, w, h) {
+    if (!geom || !field || !geom.col_roles || !Array.isArray(geom.col_cuts)) return null;
+    const colKey = field === "pos" && geom.kind === "works" ? "num" : field;
+    const colIdx = geom.col_roles[colKey];
+    if (!Number.isInteger(colIdx) || colIdx < 0 || colIdx + 1 >= geom.col_cuts.length) return null;
+    const base = rowSpanRectPx(geom, rowIndices, w, h);
+    if (!base) return null;
+    const x1 = geom.col_cuts[colIdx] * w;
+    const x2 = geom.col_cuts[colIdx + 1] * w;
+    if (x2 <= x1) return null;
+    return { x: x1, y: base.y, w: x2 - x1, h: base.h };
+  }
+
+  function svgEl(tag, attrs) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      node.setAttribute(k, String(v));
+    }
+    return node;
+  }
+
+  function renderScanOverlay(pulse = false) {
+    const svg = el.scanOverlay;
+    if (!svg) return;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const w = state.imgNatW;
+    const h = state.imgNatH;
+    if (!w || !h || !state.showHighlight) return;
+    const ov = currentActiveOverlay();
+    if (!ov) return;
+    const geom = state.tableGeom[ov.file];
+    if (!geom || !Array.isArray(geom.bbox) || geom.bbox.length !== 4) return;
+
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(h));
+
+    const tx = geom.bbox[0] * w;
+    const ty = geom.bbox[1] * h;
+    const tw = (geom.bbox[2] - geom.bbox[0]) * w;
+    const th = (geom.bbox[3] - geom.bbox[1]) * h;
+
+    svg.appendChild(svgEl("rect", {
+      class: "ov-table-frame",
+      x: tx,
+      y: ty,
+      width: tw,
+      height: th,
+      "vector-effect": "non-scaling-stroke",
+    }));
+
+    const target = activeHighlightTarget(ov);
+    if (target) {
+      const pRect = rowSpanRectPx(geom, target.primaryRows, w, h);
+      const cRect = rowSpanRectPx(geom, target.contextRows, w, h);
+      const focusRect = pRect || cRect;
+      if (focusRect) {
+        const unionTop = Math.min(pRect ? pRect.y : Infinity, cRect ? cRect.y : Infinity);
+        const unionBot = Math.max(pRect ? pRect.y + pRect.h : -Infinity, cRect ? cRect.y + cRect.h : -Infinity);
+        if (unionTop > ty + 1) {
+          svg.appendChild(svgEl("rect", {
+            class: "ov-veil",
+            x: tx,
+            y: ty,
+            width: tw,
+            height: unionTop - ty,
+          }));
+        }
+        if (ty + th > unionBot + 1) {
+          svg.appendChild(svgEl("rect", {
+            class: "ov-veil",
+            x: tx,
+            y: unionBot,
+            width: tw,
+            height: ty + th - unionBot,
+          }));
+        }
+      }
+
+      const grp = svgEl("g", { class: pulse ? "ov-pulse" : "" });
+      if (cRect) {
+        for (const ri of target.contextRows) {
+          const rr = rowSpanRectPx(geom, [ri], w, h);
+          if (!rr) continue;
+          grp.appendChild(svgEl("rect", {
+            class: "ov-row-context",
+            x: rr.x,
+            y: rr.y,
+            width: rr.w,
+            height: rr.h,
+            rx: 2,
+            "vector-effect": "non-scaling-stroke",
+          }));
+        }
+      }
+
+      if (pRect) {
+        const warnCls = target.isUnresolved ? " warn" : "";
+        for (const ri of target.primaryRows) {
+          const rr = rowSpanRectPx(geom, [ri], w, h);
+          if (!rr) continue;
+          grp.appendChild(svgEl("rect", {
+            class: `ov-row-primary${warnCls}`,
+            x: rr.x,
+            y: rr.y,
+            width: rr.w,
+            height: rr.h,
+            "vector-effect": "non-scaling-stroke",
+          }));
+          grp.appendChild(svgEl("rect", {
+            class: `ov-row-bar${warnCls}`,
+            x: rr.x - 4,
+            y: rr.y,
+            width: 4,
+            height: rr.h,
+          }));
+          const brk = Math.max(8, Math.min(18, rr.h * 0.42));
+          const xL = rr.x - 3;
+          const xR = rr.x + rr.w + 3;
+          const yT = rr.y - 2;
+          const yB = rr.y + rr.h + 2;
+          const d = `M ${xL} ${yT + brk} L ${xL} ${yT} L ${xL + brk} ${yT} `
+            + `M ${xR - brk} ${yT} L ${xR} ${yT} L ${xR} ${yT + brk} `
+            + `M ${xL} ${yB - brk} L ${xL} ${yB} L ${xL + brk} ${yB} `
+            + `M ${xR - brk} ${yB} L ${xR} ${yB} L ${xR} ${yB - brk}`;
+          grp.appendChild(svgEl("path", {
+            class: `ov-bracket${warnCls}`,
+            d,
+            "vector-effect": "non-scaling-stroke",
+          }));
+        }
+        if (target.focusField) {
+          const cellR = cellRectPx(geom, target.primaryRows, target.focusField, w, h);
+          if (cellR) {
+            grp.appendChild(svgEl("rect", {
+              class: "ov-cell-focus",
+              x: cellR.x,
+              y: cellR.y,
+              width: cellR.w,
+              height: cellR.h,
+              rx: 2,
+              "vector-effect": "non-scaling-stroke",
+            }));
+          }
+        }
+      }
+      svg.appendChild(grp);
+    }
+
+    if (state.hoverHit && state.hoverHit.tableFile === ov.file) {
+      const hr = rowSpanRectPx(geom, [state.hoverHit.rowIdx], w, h);
+      if (hr) {
+        svg.appendChild(svgEl("rect", {
+          class: "ov-row-hover",
+          x: hr.x,
+          y: hr.y,
+          width: hr.w,
+          height: hr.h,
+          "vector-effect": "non-scaling-stroke",
+        }));
+      }
+    }
+  }
+
+  let focusAnimTimer = null;
+  function animateStageTransform() {
+    clearTimeout(focusAnimTimer);
+    el.scanStage.classList.add("animating");
+    applyScanTransform();
+    focusAnimTimer = setTimeout(() => el.scanStage.classList.remove("animating"), 260);
+  }
+
+  function focusActiveRow(forceCenter = false, zoomForCell = false) {
+    if (!state.autoFocus || !state.imgNatW || !state.imgNatH) return;
+    const ov = currentActiveOverlay();
+    if (!ov) return;
+    const geom = state.tableGeom[ov.file];
+    const target = activeHighlightTarget(ov);
+    if (!geom || !target) return;
+    const rowsForFocus = target.primaryRows.length ? target.primaryRows : target.contextRows;
+    const rect = rowSpanRectPx(geom, rowsForFocus, state.imgNatW, state.imgNatH);
+    if (!rect) return;
+    const vw = el.scanViewport.clientWidth;
+    const vh = el.scanViewport.clientHeight;
+    if (vw < 40 || vh < 40) return;
+
+    let nextZoom = state.zoom;
+    let focusX = rect.x + rect.w * 0.5;
+    let focusY = rect.y + rect.h * 0.5;
+    let changed = false;
+
+    if (zoomForCell && target.focusField) {
+      const cRect = cellRectPx(geom, rowsForFocus, target.focusField, state.imgNatW, state.imgNatH);
+      if (cRect) {
+        focusX = cRect.x + cRect.w * 0.5;
+        focusY = cRect.y + cRect.h * 0.5;
+        const ideal = Math.max(state.zoom, Math.min(2.2, (vw * 0.30) / Math.max(40, cRect.w)));
+        if (ideal > state.zoom + 0.05) {
+          nextZoom = ideal;
+          changed = true;
+        }
+      }
+    }
+
+    const screenTop = state.panY + rect.y * nextZoom;
+    const screenBot = state.panY + (rect.y + rect.h) * nextZoom;
+    const marginY = Math.max(24, vh * 0.14);
+    const outOfViewY = screenTop < marginY || screenBot > vh - marginY;
+
+    if (forceCenter || outOfViewY || changed) {
+      state.zoom = nextZoom;
+      state.panY = vh * 0.45 - focusY * nextZoom;
+      const minY = Math.min(16, vh - state.imgNatH * nextZoom - 16);
+      state.panY = Math.max(minY, Math.min(16, state.panY));
+      if (zoomForCell && changed) {
+        state.panX = vw * 0.5 - focusX * nextZoom;
+        const minX = Math.min(16, vw - state.imgNatW * nextZoom - 16);
+        state.panX = Math.max(minX, Math.min(16, state.panX));
+        state.fitMode = false;
+      }
+      animateStageTransform();
+    }
+  }
+
+  function findRowAtScanPoint(clientX, clientY) {
+    if (!state.imgNatW || !state.imgNatH) return null;
+    const ov = currentActiveOverlay();
+    if (!ov) return null;
+    const geom = state.tableGeom[ov.file];
+    if (!geom || !Array.isArray(geom.row_cuts) || geom.row_cuts.length < 2) return null;
+    const vpRect = el.scanViewport.getBoundingClientRect();
+    const sx = clientX - vpRect.left;
+    const sy = clientY - vpRect.top;
+    const imgX = (sx - state.panX) / state.zoom;
+    const imgY = (sy - state.panY) / state.zoom;
+    const nx = imgX / state.imgNatW;
+    const ny = imgY / state.imgNatH;
+    if (nx < geom.bbox[0] || nx > geom.bbox[2] || ny < geom.bbox[1] || ny > geom.bbox[3]) return null;
+    let rIdx = -1;
+    for (let i = 0; i < geom.row_cuts.length - 1; i++) {
+      if (ny >= geom.row_cuts[i] && ny <= geom.row_cuts[i + 1]) {
+        rIdx = i;
+        break;
+      }
+    }
+    if (rIdx < 0 || rIdx < (geom.header_rows || 0)) return null;
+
+    const uHit = state.unresolved.find((u) => (u.table_file === ov.file || (!u.table_file && u.page === ov.page && u.section === ov.kind)) && u.row_index === rIdx);
+    if (uHit) {
+      return { section: "unresolved", id: uHit._id, tableFile: ov.file, rowIdx: rIdx, label: `Требует ввода: ${uHit.name.slice(0, 48)}` };
+    }
+    const section = ov.kind === "works" ? "works" : "materials";
+    const list = section === "materials" ? state.materials : state.works;
+    let ctxMatch = null;
+    for (const r of list) {
+      for (const sp of r._spans || []) {
+        if (sp.table !== ov.file) continue;
+        if (Array.isArray(sp.rows) && sp.rows.includes(rIdx)) {
+          if (sp.kind === "primary") {
+            const lbl = r.pos ? `Поз. ${r.pos} · ${r.name.slice(0, 44)}` : r.name.slice(0, 50);
+            return { section, id: r._id, tableFile: ov.file, rowIdx: rIdx, label: `${lbl} — клик чтобы выбрать` };
+          }
+          if (!ctxMatch) ctxMatch = r;
+        }
+      }
+    }
+    if (ctxMatch) {
+      const lbl = ctxMatch.pos ? `Поз. ${ctxMatch.pos} · ${ctxMatch.name.slice(0, 44)}` : ctxMatch.name.slice(0, 50);
+      return { section, id: ctxMatch._id, tableFile: ov.file, rowIdx: rIdx, label: `${lbl} — клик чтобы выбрать` };
+    }
+    return null;
   }
 
   function renderFilmstrip() {
@@ -2319,7 +2879,8 @@
       const ov = overlayForPage(p);
       const active = p === state.selectedPage ? "active" : "";
       if (ov) {
-        const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(ov.file)}?token=${encodeURIComponent(TOKEN)}`;
+        const thumbFile = ov.clean_file || ov.file;
+        const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(thumbFile)}`;
         const tag = ov.kind === "materials" ? "М" : ov.kind === "works" ? "Р" : "—";
         html.push(
           `<div class="thumb ${active}" data-page="${p}" role="button" tabindex="0" aria-label="Стр. ${p}" title="Стр. ${p}">` +
@@ -2335,6 +2896,8 @@
     el.filmstrip.querySelectorAll(".thumb").forEach((t) => {
       const go = () => {
         state.selectedPage = Number(t.dataset.page);
+        state.selectedTableFile = null;
+        state.activeEditField = null;
         renderPipeline();
         renderFilmstrip();
         renderScan(true);
@@ -2345,7 +2908,7 @@
   }
 
   function applyScanTransform() {
-    el.scanImg.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+    el.scanStage.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
     el.zoomVal.textContent = `${Math.round(state.zoom * 100)}%`;
   }
 
@@ -2359,12 +2922,13 @@
     state.panY = 12;
     state.fitMode = true;
     applyScanTransform();
+    renderScanOverlay(false);
   }
 
-  function renderScan(refit = false, hudNote = "") {
-    const ov = overlayForPage(state.selectedPage);
+  function renderScan(refit = false, hudNote = "", opts = {}) {
+    const ov = currentActiveOverlay();
     if (!ov) {
-      el.scanImg.style.display = "none";
+      el.scanStage.style.display = "none";
       el.scanImg.removeAttribute("src");
       el.scanEmpty.style.display = "flex";
       el.scanHud.style.display = "none";
@@ -2373,33 +2937,52 @@
       return;
     }
     const kindText = ov.kind === "materials" ? "Материалы" : ov.kind === "works" ? "Работы" : "Игнор";
+    const tSuffix = ov.table_index > 0 ? ` · т.${ov.table_index + 1}` : "";
     el.scanKindBadge.className = `scan-kind-badge ${ov.kind}`;
-    el.scanKindBadge.textContent = `Стр. ${state.selectedPage} · ${kindText}`;
+    el.scanKindBadge.textContent = `Стр. ${state.selectedPage}${tSuffix} · ${kindText}`;
     el.scanEmpty.style.display = "none";
-    const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(ov.file)}?token=${encodeURIComponent(TOKEN)}`;
-    const changed = el.scanImg.getAttribute("src") !== src;
-    el.scanImg.style.display = "block";
+    const displayFile = overlayImageFile(ov);
+    const src = `/artifacts/${encodeURIComponent(state.jobId)}/${encodeURIComponent(displayFile)}`;
+    const prevSrc = el.scanImg.getAttribute("src") || "";
+    const changed = prevSrc !== src;
+    const keepView = !!opts.keepView;
+    el.scanStage.style.display = "block";
     if (changed) {
       el.scanImg.onload = () => {
         state.imgNatW = el.scanImg.naturalWidth;
         state.imgNatH = el.scanImg.naturalHeight;
-        fitScanToWidth();
+        el.scanStage.style.width = `${state.imgNatW}px`;
+        el.scanStage.style.height = `${state.imgNatH}px`;
+        if (keepView) {
+          applyScanTransform();
+        } else {
+          fitScanToWidth();
+        }
+        renderScanOverlay(true);
+        if (!keepView && opts.focus !== false) {
+          focusActiveRow(!!opts.forceCenter, !!opts.zoomForCell);
+        }
       };
       el.scanImg.setAttribute("src", src);
-    } else if (refit && state.fitMode) {
-      fitScanToWidth();
-    }
-    if (hudNote) {
-      el.scanHud.textContent = hudNote;
-      el.scanHud.style.display = "block";
     } else {
-      el.scanHud.textContent = `Стр. ${state.selectedPage} · ${kindText}`;
-      el.scanHud.style.display = "block";
+      if (refit && state.fitMode && !keepView) {
+        fitScanToWidth();
+      }
+      renderScanOverlay(!!opts.pulse);
+      if (!keepView && opts.focus !== false) {
+        focusActiveRow(!!opts.forceCenter, !!opts.zoomForCell);
+      }
     }
-    el.scanViewport.classList.remove("flash");
-    void el.scanViewport.offsetWidth;
-    el.scanViewport.classList.add("flash");
-    setTimeout(() => el.scanViewport.classList.remove("flash"), 260);
+    const target = activeHighlightTarget(ov);
+    const finalHud = hudNote || (target ? `Стр. ${state.selectedPage}${tSuffix} · ${target.label}` : `Стр. ${state.selectedPage}${tSuffix} · ${kindText}`);
+    el.scanHud.textContent = finalHud;
+    el.scanHud.style.display = "block";
+    if (!keepView) {
+      el.scanViewport.classList.remove("flash");
+      void el.scanViewport.offsetWidth;
+      el.scanViewport.classList.add("flash");
+      setTimeout(() => el.scanViewport.classList.remove("flash"), 260);
+    }
   }
 
   // ── Filters & Grid ──
@@ -2485,27 +3068,27 @@
     el.btnAddRow.style.display = isMatOrWrk ? "" : "none";
     if (section === "materials") {
       el.gridHead.innerHTML = `<tr>
-        <th class="ctr col-check" style="width:36px" title="Проверено">✓</th>
-        <th class="ctr" style="width:42px">Стр.</th>
-        <th style="width:46px">Поз.</th>
-        <th style="width:auto;min-width:180px">Наименование</th>
-        <th style="width:130px">Марка / ГОСТ</th>
-        <th style="width:86px">Ед.</th>
-        <th class="num" style="width:68px">Кол-во</th>
-        ${showCost ? `<th class="num" style="width:86px">Цена, ${cur}</th><th class="num" style="width:94px">Сумма, ${cur}</th>` : ""}
-        <th class="ctr col-anom" style="width:32px" title="Предупреждения и ошибки распознавания">▲</th>
-        <th class="ctr col-del" style="width:30px" title="Удалить строку"></th>
+        <th class="ctr col-check" style="width:${showCost ? 30 : 36}px" title="Проверено">✓</th>
+        <th class="ctr" style="width:${showCost ? 34 : 42}px">Стр.</th>
+        <th style="width:${showCost ? 38 : 46}px">Поз.</th>
+        <th style="width:auto;min-width:${showCost ? 110 : 160}px">Наименование</th>
+        <th style="width:${showCost ? 96 : 126}px">Марка / ГОСТ</th>
+        <th style="width:${showCost ? 62 : 84}px">Ед.</th>
+        <th class="num" style="width:${showCost ? 54 : 68}px">Кол-во</th>
+        ${showCost ? `<th class="num" style="width:66px">Цена</th><th class="num" style="width:72px">Сумма</th>` : ""}
+        <th class="ctr col-anom" style="width:${showCost ? 24 : 32}px" title="Предупреждения и ошибки распознавания">▲</th>
+        <th class="ctr col-del" style="width:${showCost ? 24 : 30}px" title="Удалить строку"></th>
       </tr>`;
     } else {
       el.gridHead.innerHTML = `<tr>
-        <th class="ctr col-check" style="width:36px" title="Проверено">✓</th>
-        <th class="ctr" style="width:42px">Стр.</th>
-        <th style="width:auto;min-width:200px">Наименование работ</th>
-        <th style="width:98px">Ед.</th>
-        <th class="num" style="width:68px">Кол-во</th>
-        ${showCost ? `<th class="num" style="width:86px">Цена, ${cur}</th><th class="num" style="width:94px">Сумма, ${cur}</th>` : ""}
-        <th class="ctr col-anom" style="width:32px" title="Предупреждения и ошибки распознавания">▲</th>
-        <th class="ctr col-del" style="width:30px" title="Удалить строку"></th>
+        <th class="ctr col-check" style="width:${showCost ? 30 : 36}px" title="Проверено">✓</th>
+        <th class="ctr" style="width:${showCost ? 34 : 42}px">Стр.</th>
+        <th style="width:auto;min-width:${showCost ? 140 : 200}px">Наименование работ</th>
+        <th style="width:${showCost ? 72 : 98}px">Ед.</th>
+        <th class="num" style="width:${showCost ? 56 : 68}px">Кол-во</th>
+        ${showCost ? `<th class="num" style="width:72px">Цена</th><th class="num" style="width:78px">Сумма</th>` : ""}
+        <th class="ctr col-anom" style="width:${showCost ? 24 : 32}px" title="Предупреждения и ошибки распознавания">▲</th>
+        <th class="ctr col-del" style="width:${showCost ? 24 : 30}px" title="Удалить строку"></th>
       </tr>`;
     }
 
@@ -2604,9 +3187,17 @@
     const uIdx = state.unresolved.findIndex((x) => x._id === uId);
     if (uIdx < 0 || td.querySelector(".cell-edit-input")) return;
     const u = state.unresolved[uIdx];
+    state.selectedRowKey = u._id;
+    state.selectedPage = u.page;
+    state.selectedTableFile = u.table_file || null;
+    state.activeEditField = field;
+    renderPipeline();
+    renderFilmstrip();
+    renderScan(false, `Стр. ${u.page} · Введите «${field === "qty" ? "Кол-во" : field}»`, { pulse: true, focus: true, forceCenter: true, zoomForCell: field === "qty" });
     const input = document.createElement("input");
     input.className = "cell-edit-input";
     if (field === "qty") input.classList.add("mono");
+    input.setAttribute("aria-label", field === "qty" ? "Количество" : `Поле ${field}`);
     input.placeholder = field === "qty" ? "Число > 0" : "";
     input.value = field === "qty" ? "" : String(u[field] ?? "");
     td.appendChild(input);
@@ -2620,7 +3211,9 @@
       if (field === "qty") {
         if (raw === "") {
           committed = true;
+          state.activeEditField = null;
           renderGrid();
+          renderScanOverlay(false);
           return;
         }
         const parsed = Number(raw.replace(/\s+/g, "").replace(",", "."));
@@ -2632,14 +3225,20 @@
             return;
           }
           committed = true;
+          state.activeEditField = null;
           renderGrid();
+          renderScanOverlay(false);
           return;
         }
         committed = true;
+        state.activeEditField = null;
         const targetArr = u.section === "works" ? state.works : state.materials;
         const promoted = {
           _id: `${u.section[0]}_u${state.nextRowSeq++}`,
           _section: u.section,
+          _spans: (u.row_index >= 0 && u.table_file)
+            ? [{ page: u.page, table: u.table_file, kind: "primary", rows: [u.row_index] }]
+            : [],
           page: u.page,
           pos: u.section === "materials" ? u.pos : "",
           name: u.name,
@@ -2650,6 +3249,7 @@
           status: "verified",
           edited: true,
           orig: {
+            pos: u.section === "materials" ? u.pos : "",
             name: u.name,
             mark: u.section === "materials" ? u.mark : "",
             unit: u.unit,
@@ -2701,12 +3301,14 @@
         pushUndo({ type: "unresolved_cell", id: u._id, field, before: prev, after: raw });
       }
       renderGrid();
+      state.activeEditField = null;
+      renderScanOverlay(false);
     };
     input.addEventListener("input", () => input.classList.remove("invalid"));
     input.addEventListener("blur", () => tryCommit(false));
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); tryCommit(true); }
-      if (e.key === "Escape") { committed = true; renderGrid(); }
+      if (e.key === "Escape") { committed = true; state.activeEditField = null; renderGrid(); renderScanOverlay(false); }
     });
   }
 
@@ -2750,20 +3352,24 @@
           <td class="wrap muted">${escapeHtml(u.reason)}</td>
         </tr>`;
       }).join("");
-      el.gridBody.querySelectorAll("tr").forEach((tr) => {
+        el.gridBody.querySelectorAll("tr").forEach((tr) => {
         tr.addEventListener("click", (e) => {
           if (e.target.closest(".cell-edit-input") || e.target.closest(".qty-missing")) return;
           const uid = tr.dataset.uid;
           const pg = Number(tr.dataset.page);
+          const uObj = state.unresolved.find((x) => x._id === uid);
           state.selectedRowKey = uid;
-          const changed = state.selectedPage !== pg;
+          state.activeEditField = "qty";
+          const nextTable = (uObj && uObj.table_file) ? uObj.table_file : null;
+          const changed = state.selectedPage !== pg || state.selectedTableFile !== nextTable;
           state.selectedPage = pg;
+          state.selectedTableFile = nextTable;
           el.gridBody.querySelectorAll("tr").forEach((x) => x.classList.toggle("selected", x.dataset.uid === uid));
           if (changed) {
             renderPipeline();
             renderFilmstrip();
           }
-          renderScan(changed, `Стр. ${pg} · Требует ввода кол-ва`);
+          renderScan(changed, `Стр. ${pg} · Требует ввода кол-ва`, { pulse: true, focus: true, forceCenter: true, zoomForCell: true });
         });
       });
       el.gridBody.querySelectorAll("td.qty-missing").forEach((td) => {
@@ -2817,14 +3423,17 @@
       el.gridBody.innerHTML = `<tr><td colspan="${state.showCost ? 9 : 7}" class="empty-row">Нет материалов для сводной заявки.</td></tr>`;
     } else {
       el.gridBody.innerHTML = agg.map((g, i) => {
-        const sum = g.price !== null ? g.qty * g.price : null;
+        const sum = g.isPartial ? g.pricedSum : (g.price !== null ? g.qty * g.price : null);
+        const priceCell = g.price !== null
+          ? fmtNum(g.price, 2)
+          : (g.isPartial ? `<span class="muted" title="Цена указана только для части строк">—*</span>` : `<span class="muted">—</span>`);
         return `<tr>
           <td class="ctr mono">${i + 1}</td>
           <td class="wrap">${escapeHtml(g.name)}</td>
           <td class="mono">${g.mark ? escapeHtml(g.mark) : `<span class="muted">—</span>`}</td>
           <td class="mono">${escapeHtml(g.unit)}</td>
           <td class="num">${fmtQty(g.qty)}</td>
-          ${state.showCost ? `<td class="num">${g.price !== null ? fmtNum(g.price, 2) : `<span class="muted">—</span>`}</td><td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
+          ${state.showCost ? `<td class="num">${priceCell}</td><td class="num">${sum !== null ? fmtNum(sum, 2) : `<span class="muted">—</span>`}</td>` : ""}
           <td class="ctr mono">${escapeHtml(g.pages)}</td>
           <td class="ctr mono">${g.count}</td>
         </tr>`;
@@ -2879,21 +3488,39 @@
     return arr.find((r) => r._id === id) || null;
   }
 
-  function selectRow(id, section) {
+  function selectRow(id, section, opts = {}) {
     const r = findRow(id, section);
     if (!r) return;
     state.selectedRowKey = id;
-    const pageChanged = state.selectedPage !== r.page;
-    state.selectedPage = r.page;
+    state.activeEditField = null;
+    const sp = primarySpanForRow(r);
+    const targetPage = sp ? sp.page : r.page;
+    const targetTable = sp ? sp.table : null;
+    const pageChanged = state.selectedPage !== targetPage || state.selectedTableFile !== targetTable;
+    state.selectedPage = targetPage;
+    state.selectedTableFile = targetTable;
     el.gridBody.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("selected", tr.dataset.id === id));
+    if (opts.scrollGrid) {
+      const trEl = el.gridBody.querySelector(`tr[data-id="${CSS.escape(id)}"]`);
+      if (trEl) trEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
     if (pageChanged) {
       renderPipeline();
       renderFilmstrip();
     }
-    const label = section === "materials" ? `Стр. ${r.page} · Поз. ${r.pos || "—"}` : `Стр. ${r.page} · Работа`;
-    renderScan(pageChanged, label);
-    const thumb = el.filmstrip.querySelector(`.thumb[data-page="${r.page}"]`);
+    const label = section === "materials" ? `Стр. ${targetPage} · Поз. ${r.pos || "—"}` : `Стр. ${targetPage} · Работа`;
+    renderScan(pageChanged, label, { pulse: true, focus: opts.focus !== false });
+    const thumb = el.filmstrip.querySelector(`.thumb[data-page="${targetPage}"]`);
     if (thumb) thumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }
+
+  function nextMaterialPos() {
+    let maxPos = 0;
+    for (const r of state.materials) {
+      const m = String(r.pos || "").trim().match(/^(\d+)/);
+      if (m) maxPos = Math.max(maxPos, Number(m[1]));
+    }
+    return String(maxPos + 1);
   }
 
   function addManualRow() {
@@ -2903,7 +3530,7 @@
       _id: `${section[0]}_m${state.nextRowSeq++}`,
       _section: section,
       page: Number(state.selectedPage) || 1,
-      pos: section === "materials" ? String(state.materials.length + 1) : "",
+      pos: section === "materials" ? nextMaterialPos() : "",
       name: "Новая позиция",
       mark: "",
       unit: "шт",
@@ -2969,8 +3596,23 @@
   function startEditCell(td, id, field, section) {
     const r = findRow(id, section);
     if (!r || td.querySelector(".cell-edit-input")) return;
+    state.selectedRowKey = id;
+    state.activeEditField = field;
+    const sp = primarySpanForRow(r);
+    let pageChanged = false;
+    if (sp) {
+      pageChanged = state.selectedPage !== sp.page || state.selectedTableFile !== sp.table;
+      state.selectedPage = sp.page;
+      state.selectedTableFile = sp.table;
+    }
+    if (pageChanged) {
+      renderPipeline();
+      renderFilmstrip();
+    }
+    renderScan(pageChanged, "", { pulse: true, focus: true, zoomForCell: field === "qty" || field === "unit" || field === "mark" });
     const input = document.createElement("input");
     input.className = "cell-edit-input";
+    input.setAttribute("aria-label", field === "qty" ? "Количество" : `Поле ${field}`);
     if (field === "qty" || field === "price") input.classList.add("mono");
     input.value = r[field] === null || r[field] === undefined ? "" : String(r[field]);
     td.appendChild(input);
@@ -3067,12 +3709,14 @@
         }
       }
       renderGrid();
+      state.activeEditField = null;
+      renderScanOverlay(false);
     };
     input.addEventListener("input", () => input.classList.remove("invalid"));
     input.addEventListener("blur", () => tryCommit(false));
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); tryCommit(true); }
-      if (e.key === "Escape") { committed = true; renderGrid(); }
+      if (e.key === "Escape") { committed = true; state.activeEditField = null; renderGrid(); renderScanOverlay(false); }
     });
   }
 
@@ -3110,8 +3754,9 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(exportPayload()),
       });
-      if (!resp.ok) { showToast("Ошибка генерации Excel", true); return; }
+      if (!resp.ok) { showToast(await readErrorMessage(resp, "Ошибка генерации Excel"), true); return; }
       downloadBlob(await resp.blob(), `${baseStem()}_smeta.xlsx`);
+      state.dirty = false;
       showToast("Excel (.xlsx, 4 листа с формулами) сохранён");
     } catch (err) {
       showToast(`Не удалось сохранить Excel: нет связи с сервером (${err.message})`, true);
@@ -3127,7 +3772,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!resp.ok) { showToast("Ошибка генерации CSV", true); return; }
+      if (!resp.ok) { showToast(await readErrorMessage(resp, "Ошибка генерации CSV"), true); return; }
       downloadBlob(await resp.blob(), `${baseStem()}_${suffix}.csv`);
       showToast(`CSV (${suffix}) сохранён (UTF-8 BOM, ;)`);
     } catch (err) {
@@ -3144,6 +3789,7 @@
         works: state.works.map(({ page, name, unit, qty }) => ({ page, name, unit, qty })),
       }, null, 2) + "\n";
     downloadBlob(new Blob([content], { type: "application/json;charset=utf-8" }), "answer.json");
+    state.dirty = false;
     showToast(isPristine ? "Исходный answer.json сохранён" : "Изменённый answer.json сохранён (без цен)");
   }
 
@@ -3241,14 +3887,26 @@
   syncPrefsFromServer();
   loadAboutInfo();
 
+  let aboutReturnFocus = null;
+  function closeAboutModal() {
+    if (!el.aboutModal || !el.aboutModal.classList.contains("open")) return;
+    el.aboutModal.classList.remove("open");
+    if (aboutReturnFocus && typeof aboutReturnFocus.focus === "function") {
+      aboutReturnFocus.focus();
+    }
+    aboutReturnFocus = null;
+  }
   if (el.btnAbout && el.aboutModal) {
     el.btnAbout.addEventListener("click", () => {
+      aboutReturnFocus = document.activeElement || el.btnAbout;
       loadAboutInfo();
       el.aboutModal.classList.add("open");
+      if (el.lowMemSel) el.lowMemSel.focus();
+      else if (el.btnAboutClose) el.btnAboutClose.focus();
     });
-    el.btnAboutClose.addEventListener("click", () => el.aboutModal.classList.remove("open"));
+    el.btnAboutClose.addEventListener("click", closeAboutModal);
     el.aboutModal.addEventListener("click", (e) => {
-      if (e.target === el.aboutModal) el.aboutModal.classList.remove("open");
+      if (e.target === el.aboutModal) closeAboutModal();
     });
   }
   if (el.lowMemSel) {
@@ -3291,6 +3949,7 @@
   el.btnShutdown.addEventListener("click", async () => {
     if (!confirmReplaceDocument("закрыть программу")) return;
     try { await apiFetch("/api/shutdown", { method: "POST" }); } catch (err) { console.warn("shutdown:", err); }
+    state.dirty = false;
     state.auditLog = [];
     state.status = "idle";
     window.close();
@@ -3378,20 +4037,99 @@
     applyScanTransform();
   }, { passive: false });
 
-  let panning = false, px0 = 0, py0 = 0;
+  function toggleHighlight() {
+    state.showHighlight = !state.showHighlight;
+    el.btnHighlightToggle.classList.toggle("active", state.showHighlight);
+    el.btnHighlightToggle.setAttribute("aria-pressed", String(state.showHighlight));
+    renderScanOverlay(true);
+  }
+  function toggleAutoFocus() {
+    state.autoFocus = !state.autoFocus;
+    el.btnAutoFocus.classList.toggle("active", state.autoFocus);
+    el.btnAutoFocus.setAttribute("aria-pressed", String(state.autoFocus));
+    if (state.autoFocus) focusActiveRow(true);
+  }
+  function toggleOcrGrid() {
+    state.showOcrGrid = !state.showOcrGrid;
+    el.btnGridToggle.classList.toggle("active", state.showOcrGrid);
+    el.btnGridToggle.setAttribute("aria-pressed", String(state.showOcrGrid));
+    renderScan(false, "", { keepView: true, focus: false });
+  }
+  el.btnHighlightToggle.addEventListener("click", toggleHighlight);
+  el.btnAutoFocus.addEventListener("click", toggleAutoFocus);
+  el.btnGridToggle.addEventListener("click", toggleOcrGrid);
+
+  let panning = false, moved = false, downX = 0, downY = 0, px0 = 0, py0 = 0;
   el.scanViewport.addEventListener("mousedown", (e) => {
-    if (!state.imgNatW) return;
-    panning = true; px0 = e.clientX - state.panX; py0 = e.clientY - state.panY;
+    if (!state.imgNatW || e.button !== 0) return;
+    panning = true;
+    moved = false;
+    downX = e.clientX;
+    downY = e.clientY;
+    px0 = e.clientX - state.panX;
+    py0 = e.clientY - state.panY;
+    el.scanStage.classList.remove("animating");
     el.scanViewport.classList.add("panning");
   });
   window.addEventListener("mousemove", (e) => {
-    if (!panning) return;
-    state.panX = e.clientX - px0; state.panY = e.clientY - py0;
-    applyScanTransform();
+    if (panning) {
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 4) moved = true;
+      state.panX = e.clientX - px0;
+      state.panY = e.clientY - py0;
+      applyScanTransform();
+      return;
+    }
+    if (!state.imgNatW || e.target !== el.scanViewport && !el.scanViewport.contains(e.target)) {
+      if (state.hoverHit) {
+        state.hoverHit = null;
+        el.scanViewport.classList.remove("has-row-hover");
+        renderScanOverlay(false);
+      }
+      return;
+    }
+    const hit = findRowAtScanPoint(e.clientX, e.clientY);
+    const prevKey = state.hoverHit ? `${state.hoverHit.tableFile}:${state.hoverHit.rowIdx}` : "";
+    const nextKey = hit ? `${hit.tableFile}:${hit.rowIdx}` : "";
+    if (prevKey !== nextKey) {
+      state.hoverHit = hit;
+      el.scanViewport.classList.toggle("has-row-hover", !!hit);
+      renderScanOverlay(false);
+      if (hit) {
+        el.scanHud.textContent = hit.label;
+        el.scanHud.style.display = "block";
+      } else {
+        const ov = currentActiveOverlay();
+        const t = activeHighlightTarget(ov);
+        if (ov) el.scanHud.textContent = t ? `Стр. ${state.selectedPage} · ${t.label}` : `Стр. ${state.selectedPage}`;
+      }
+    }
   });
-  window.addEventListener("mouseup", () => {
+  window.addEventListener("mouseup", (e) => {
+    if (!panning) return;
+    const wasClick = !moved;
     panning = false;
     el.scanViewport.classList.remove("panning");
+    if (wasClick && el.scanViewport.contains(e.target)) {
+      const hit = findRowAtScanPoint(e.clientX, e.clientY);
+      if (hit) {
+        if (state.tab !== hit.section) setActiveTab(hit.section);
+        state.search = "";
+        state.pageFilter = "";
+        state.unitFilter = "";
+        state.onlyAnomalies = false;
+        el.searchInput.value = "";
+        el.pageFilter.value = "";
+        el.unitFilter.value = "";
+        el.btnAnomFilter.classList.remove("warn-active");
+        el.btnAnomFilter.setAttribute("aria-pressed", "false");
+        state.selectedRowKey = hit.id;
+        state.activeEditField = hit.section === "unresolved" ? "qty" : null;
+        renderGrid();
+        const selTr = el.gridBody.querySelector(`tr[data-id="${CSS.escape(hit.id)}"], tr[data-uid="${CSS.escape(hit.id)}"]`);
+        if (selTr) selTr.scrollIntoView({ behavior: "smooth", block: "center" });
+        renderScanOverlay(true);
+      }
+    }
   });
 
   // Draggable split sash
@@ -3440,8 +4178,26 @@
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && el.aboutModal && el.aboutModal.classList.contains("open")) {
-      el.aboutModal.classList.remove("open");
+    if (el.aboutModal && el.aboutModal.classList.contains("open")) {
+      if (e.key === "Escape") {
+        closeAboutModal();
+        return;
+      }
+      if (e.key === "Tab") {
+        const focusables = Array.from(el.aboutModal.querySelectorAll("button, select, input, a[href], [tabindex]:not([tabindex='-1'])")).filter((x) => !x.disabled);
+        if (focusables.length) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
       return;
     }
     if (e.key === "Escape" && el.exportMenu.classList.contains("open")) {
@@ -3471,16 +4227,20 @@
       return;
     }
     if (inField) return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (key === "g") { e.preventDefault(); toggleOcrGrid(); return; }
+      if (key === "h") { e.preventDefault(); toggleHighlight(); return; }
+    }
     if (state.tab !== "materials" && state.tab !== "works") return;
     const rows = filteredRows(state.tab);
     if (!rows.length) return;
     const idx = rows.findIndex((r) => r._id === state.selectedRowKey);
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      selectRow(rows[Math.min(rows.length - 1, idx + 1)]._id, state.tab);
+      selectRow(rows[Math.min(rows.length - 1, idx + 1)]._id, state.tab, { scrollGrid: true });
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      selectRow(rows[Math.max(0, idx <= 0 ? 0 : idx - 1)]._id, state.tab);
+      selectRow(rows[Math.max(0, idx <= 0 ? 0 : idx - 1)]._id, state.tab, { scrollGrid: true });
     } else if (e.key === " " && idx >= 0) {
       e.preventDefault();
       toggleVerify(rows[idx]._id, state.tab);

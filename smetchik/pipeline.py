@@ -20,6 +20,7 @@ from .ocr_engine import DEFAULT_MODELS_DIR, LocalOCREngine, OCRBox, _pad_white, 
 from .parsers import (
     ParsedRow,
     TableCell,
+    _pack_source_spans,
     expand_dual_values,
     is_valid_unit,
     map_materials_columns,
@@ -300,6 +301,8 @@ def run_pipeline(
 
     all_materials: list[dict[str, Any]] = []
     all_works: list[dict[str, Any]] = []
+    all_materials_spans: list[dict[str, Any]] = []
+    work_span_state: dict[str, Any] = {"by_id": {}, "parent": [], "dash": []}
 
     prev_kind: str | None = None
     prev_n_cols: int | None = None
@@ -330,6 +333,8 @@ def run_pipeline(
         pending_dash_subitem = None
         carry_materials_group = []
         prev_carry_emitted_count = 0
+        work_span_state["parent"] = []
+        work_span_state["dash"] = []
 
     def _is_emittable_material(item: dict[str, Any] | None) -> bool:
         if not item or not item.get("name") or not item.get("unit"):
@@ -341,7 +346,7 @@ def run_pipeline(
     aborted = False
 
     try:
-        for lp in iter_pdf_pages(pdf_path, render_dpi=render_dpi):
+        for lp in iter_pdf_pages(pdf_path, render_dpi=render_dpi, max_page_pixels=mem_profile.max_page_pixels):
             if independent_pages:
                 _reset_state()
             page_img = lp.image
@@ -446,6 +451,7 @@ def run_pipeline(
                 if len(tables) > 1:
                     page_info.setdefault("tables", []).append(t_info)
 
+                table_png_name = f"page_{lp_num}{suffix}_{cls.kind}.png"
                 if dbg is not None:
                     vis = _draw_debug_overlay(img, table, cls.kind, lp_num)
                     scale = min(1.0, 1800.0 / float(max(vis.shape[:2])))
@@ -454,7 +460,13 @@ def run_pipeline(
                     ok, encoded = cv2.imencode(".png", vis)
                     if not ok:
                         raise RuntimeError(f"Failed to encode debug PNG for page {lp_num}")
-                    _record_debug_bytes(f"page_{lp_num}{suffix}_{cls.kind}.png", encoded.tobytes())
+                    _record_debug_bytes(table_png_name, encoded.tobytes())
+                    clean_img = img
+                    if scale < 1.0:
+                        clean_img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                    ok_clean, enc_clean = cv2.imencode(".png", clean_img)
+                    if ok_clean:
+                        _record_debug_bytes(f"page_{lp_num}{suffix}_{cls.kind}_clean.png", enc_clean.tobytes())
 
                 if cls.kind not in ("materials", "works"):
                     _reset_state()
@@ -611,16 +623,27 @@ def run_pipeline(
 
                 if dbg is not None:
                     raw_dump = [[c.text for c in r.cells] for r in raw_rows]
+                    ih, iw = img.shape[:2]
+                    fw = float(max(1, iw))
+                    fh = float(max(1, ih))
+                    tx1, ty1, tx2, ty2 = table.bbox
+                    geom = {
+                        "bbox": [round(tx1 / fw, 6), round(ty1 / fh, 6), round(tx2 / fw, 6), round(ty2 / fh, 6)],
+                        "col_cuts": [round(cx / fw, 6) for cx in table.col_cuts],
+                        "row_cuts": [round(ry / fh, 6) for ry in table.row_cuts],
+                    }
                     _record_debug_text(
                         f"page_{lp_num}{suffix}_{cls.kind}_cells.json",
                         json.dumps(
                             {
                                 "page": lp_num,
                                 "table_index": t_idx,
+                                "table_file": table_png_name,
                                 "kind": cls.kind,
                                 "reason": cls.reason,
                                 "header_rows": cls.header_rows,
                                 "col_roles": col_roles,
+                                "geometry": geom,
                                 "rows": raw_dump,
                             },
                             ensure_ascii=False,
@@ -632,6 +655,7 @@ def run_pipeline(
                 if cls.kind == "materials":
                     had_carry = prev_kind == "materials" and bool(carry_materials_group)
                     prev_emitted_before = prev_carry_emitted_count
+                    mats_spans: list[dict[str, Any]] = []
                     mats, carry_materials_group = parse_materials_table(
                         raw_rows,
                         lp_num,
@@ -639,10 +663,16 @@ def run_pipeline(
                         cls.header_rows,
                         carry_over_items=carry_materials_group if had_carry else None,
                         return_group=True,
+                        table_file=table_png_name,
+                        span_out=mats_spans if dbg is not None else None,
                     )
                     if had_carry and prev_emitted_before > 0 and len(all_materials) >= prev_emitted_before:
                         del all_materials[-prev_emitted_before:]
+                        if dbg is not None and len(all_materials_spans) >= prev_emitted_before:
+                            del all_materials_spans[-prev_emitted_before:]
                     all_materials.extend(mats)
+                    if dbg is not None:
+                        all_materials_spans.extend(mats_spans)
                     prev_carry_emitted_count = sum(1 for it in carry_materials_group if _is_emittable_material(it))
                     extracted_count = len(mats) - (prev_emitted_before if had_carry else 0)
                 else:
@@ -654,6 +684,8 @@ def run_pipeline(
                         carry_works_refs = []
                         pending_parent_no_qty = False
                         pending_dash_subitem = None
+                        work_span_state["parent"] = []
+                        work_span_state["dash"] = []
                     (
                         wrks,
                         active_work_parent,
@@ -672,6 +704,8 @@ def run_pipeline(
                         pending_parent_no_qty=pending_parent_no_qty,
                         pending_dash_subitem=pending_dash_subitem,
                         return_dash=True,
+                        table_file=table_png_name,
+                        span_state=work_span_state if dbg is not None else None,
                     )
                     all_works.extend(wrks)
                     extracted_count = len(wrks)
@@ -713,6 +747,17 @@ def run_pipeline(
         resolve_document_mark_consensus(all_materials, all_works)
     elapsed = time.perf_counter() - t0
     if dbg is not None and sentinel is not None:
+        source_map = {
+            "materials": all_materials_spans,
+            "works": [
+                {"spans": _pack_source_spans(work_span_state["by_id"].get(id(w), []))}
+                for w in all_works
+            ],
+        }
+        _record_debug_text(
+            "studio_source_map.json",
+            json.dumps(source_map, ensure_ascii=False) + "\n",
+        )
         _record_debug_text(
             "pipeline_summary.json",
             json.dumps({"elapsed_s": round(elapsed, 2), "pages": debug_log}, ensure_ascii=False, indent=2) + "\n",

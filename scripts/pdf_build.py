@@ -176,12 +176,93 @@ def add_vector_rect_overlay(
     page[NameObject("/Contents")] = writer._add_object(cs)  # noqa: SLF001
 
 
+def _append_single_image_to_writer(
+    writer: PdfWriter,
+    name: str,
+    raw_bytes: bytes,
+    *,
+    max_images: int,
+    max_pixels: int,
+    max_total_pixels: int,
+    total_pages: int,
+    total_pixels: int,
+) -> tuple[int, int]:
+    """Validate and append one image (or multi-frame TIFF) to an open PdfWriter."""
+    if not raw_bytes:
+        raise ValueError(f"Пустой файл: {name}")
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        src_fmt = (img.format or "").upper()
+        n_frames = int(getattr(img, "n_frames", 1))
+        if n_frames <= 0:
+            raise ValueError(f"Изображение не содержит кадров: {name}")
+        for f_idx in range(n_frames):
+            if total_pages >= max_images:
+                raise ValueError(f"Суммарно больше {max_images} страниц в пачке фото")
+            if n_frames > 1:
+                img.seek(f_idx)
+            w0, h0 = img.size
+            if w0 <= 0 or h0 <= 0:
+                raise ValueError(f"Некорректный размер изображения: {name}")
+            if w0 * h0 > max_pixels:
+                raise ValueError(f"Изображение слишком велико ({w0}x{h0}): {name}")
+            exif_orient = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
+            frame = ImageOps.exif_transpose(img)
+            w, h = frame.size
+            if w * h > max_pixels:
+                raise ValueError(f"Изображение слишком велико ({w}x{h}): {name}")
+            if total_pixels + (w * h) > max_total_pixels:
+                raise ValueError(
+                    f"Суммарный размер пачки фото превышает лимит {max_total_pixels // 1_000_000} Мпкс"
+                )
+            has_alpha = frame.mode in ("RGBA", "LA", "PA") or (
+                frame.mode == "P" and "transparency" in frame.info
+            )
+            page = writer.add_blank_page(width=float(w), height=float(h))
+            if (
+                src_fmt == "JPEG"
+                and n_frames == 1
+                and exif_orient in (None, 1)
+                and frame.mode == "RGB"
+                and not has_alpha
+            ):
+                _attach_image_xobject(
+                    writer,
+                    page,
+                    width_px=w,
+                    height_px=h,
+                    page_w_pt=float(w),
+                    page_h_pt=float(h),
+                    raw_jpeg_bytes=raw_bytes,
+                )
+            else:
+                if has_alpha:
+                    rgba = frame.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.split()[3])
+                    rgb = bg
+                else:
+                    rgb = frame.convert("RGB")
+                _attach_image_xobject(
+                    writer,
+                    page,
+                    width_px=w,
+                    height_px=h,
+                    page_w_pt=float(w),
+                    page_h_pt=float(h),
+                    raw_rgb_bytes=rgb.tobytes(),
+                )
+            total_pages += 1
+            total_pixels += w * h
+    return total_pages, total_pixels
+
+
 def pack_images_to_pdf(
     items: list[tuple[str, bytes]],
     out_pdf: Path,
     *,
     max_images: int = 200,
     max_pixels: int = 120_000_000,
+    max_total_pixels: int = 400_000_000,
 ) -> int:
     """Pack uploaded images (EXIF-oriented, alpha flattened over white) into a lossless PDF."""
     Image.MAX_IMAGE_PIXELS = max_pixels
@@ -192,66 +273,55 @@ def pack_images_to_pdf(
 
     writer = PdfWriter()
     total_pages = 0
+    total_pixels = 0
     for name, raw_bytes in items:
-        if not raw_bytes:
-            raise ValueError(f"Пустой файл: {name}")
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            src_fmt = (img.format or "").upper()
-            n_frames = int(getattr(img, "n_frames", 1))
-            for f_idx in range(n_frames):
-                if total_pages >= max_images:
-                    raise ValueError(f"Суммарно больше {max_images} страниц в пачке фото")
-                if n_frames > 1:
-                    img.seek(f_idx)
-                w0, h0 = img.size
-                if w0 <= 0 or h0 <= 0:
-                    raise ValueError(f"Некорректный размер изображения: {name}")
-                if w0 * h0 > max_pixels:
-                    raise ValueError(f"Изображение слишком велико ({w0}x{h0}): {name}")
-                exif_orient = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
-                frame = ImageOps.exif_transpose(img)
-                w, h = frame.size
-                if w * h > max_pixels:
-                    raise ValueError(f"Изображение слишком велико ({w}x{h}): {name}")
-                has_alpha = frame.mode in ("RGBA", "LA", "PA") or (
-                    frame.mode == "P" and "transparency" in frame.info
-                )
-                page = writer.add_blank_page(width=float(w), height=float(h))
-                if (
-                    src_fmt == "JPEG"
-                    and n_frames == 1
-                    and exif_orient in (None, 1)
-                    and frame.mode == "RGB"
-                    and not has_alpha
-                ):
-                    _attach_image_xobject(
-                        writer,
-                        page,
-                        width_px=w,
-                        height_px=h,
-                        page_w_pt=float(w),
-                        page_h_pt=float(h),
-                        raw_jpeg_bytes=raw_bytes,
-                    )
-                else:
-                    if has_alpha:
-                        rgba = frame.convert("RGBA")
-                        bg = Image.new("RGB", rgba.size, (255, 255, 255))
-                        bg.paste(rgba, mask=rgba.split()[3])
-                        rgb = bg
-                    else:
-                        rgb = frame.convert("RGB")
-                    _attach_image_xobject(
-                        writer,
-                        page,
-                        width_px=w,
-                        height_px=h,
-                        page_w_pt=float(w),
-                        page_h_pt=float(h),
-                        raw_rgb_bytes=rgb.tobytes(),
-                    )
-                total_pages += 1
+        total_pages, total_pixels = _append_single_image_to_writer(
+            writer,
+            name,
+            raw_bytes,
+            max_images=max_images,
+            max_pixels=max_pixels,
+            max_total_pixels=max_total_pixels,
+            total_pages=total_pages,
+            total_pixels=total_pixels,
+        )
 
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    with out_pdf.open("wb") as fh:
+        writer.write(fh)
+    return total_pages
+
+
+def pack_image_stream_to_pdf(
+    item_iter,
+    out_pdf: Path,
+    *,
+    max_images: int = 200,
+    max_pixels: int = 120_000_000,
+    max_total_pixels: int = 400_000_000,
+) -> int:
+    """Stream uploaded images one at a time into a PDF without buffering the whole batch in RAM."""
+    Image.MAX_IMAGE_PIXELS = max_pixels
+    writer = PdfWriter()
+    total_pages = 0
+    total_pixels = 0
+    count = 0
+    for name, raw_bytes in item_iter:
+        count += 1
+        if count > max_images:
+            raise ValueError(f"Слишком много изображений (максимум {max_images})")
+        total_pages, total_pixels = _append_single_image_to_writer(
+            writer,
+            name,
+            raw_bytes,
+            max_images=max_images,
+            max_pixels=max_pixels,
+            max_total_pixels=max_total_pixels,
+            total_pages=total_pages,
+            total_pixels=total_pixels,
+        )
+    if count == 0 or total_pages == 0:
+        raise ValueError("Список изображений пуст")
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     with out_pdf.open("wb") as fh:
         writer.write(fh)

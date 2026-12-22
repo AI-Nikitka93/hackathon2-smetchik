@@ -13,7 +13,7 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $ProjectRoot
 
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "  Сметчик v1.2.0 — разбор рабочей документации (PDF -> JSON)" -ForegroundColor Cyan
+Write-Host "  Сметчик v1.3.0 — разбор рабочей документации (PDF -> JSON)" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 

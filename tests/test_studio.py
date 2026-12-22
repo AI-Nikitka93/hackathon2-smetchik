@@ -708,10 +708,10 @@ def test_studio_cookie_f5_reload_and_csrf_post_guard(tmp_path):
         )
         assert st4 == 403
 
-        # 4. GET /api/info returns 1.3.0-beta and AI_Nikitka93 metadata
+        # 4. GET /api/info returns 1.3.0 and AI_Nikitka93 metadata
         st5, _, b5 = req("GET", "/api/info", headers={"X-Studio-Token": token})
         info = json.loads(b5.decode("utf-8"))
-        assert st5 == 200 and info["version"] == "1.3.0-beta" and info["company"] == "AI_Nikitka93"
+        assert st5 == 200 and info["version"] == "1.3.0" and info["company"] == "AI_Nikitka93"
     finally:
         server.shutdown()
         server.server_close()
@@ -732,3 +732,412 @@ def test_memory_profile_and_xlsx_unicode_digit_guard():
     payload["materials"][0]["page"] = "²"
     data = xlsx_export.build_xlsx_bytes(payload)
     assert data.startswith(b"PK\x03\x04")
+
+
+def test_row_source_spans_clean_overlay_and_answer_json_purity(tmp_path: Path):
+    """Verify parser/pipeline row provenance, clean PNG export, normalized geometry, and zero answer.json leakage."""
+    from smetchik.parsers import ParsedRow, TableCell, parse_materials_table, parse_works_table
+    from smetchik.pipeline import run_pipeline
+    from generate_synthetic_pdfs import generate_synthetic_project
+
+    flat = {"has_ink": 1.0, "left_gap": 0.0, "right_gap": 0.5, "center_offset": 0.0}
+    ctr = {"has_ink": 1.0, "left_gap": 0.25, "right_gap": 0.25, "center_offset": 0.0}
+
+    def _row(*vals: str, centered: bool = False) -> ParsedRow:
+        return ParsedRow(cells=[TableCell(v, 0.99, ctr if centered else flat) for v in vals])
+
+    m_rows = [
+        _row("Поз.", "Наименование", "Марка", "", "", "Ед.", "Кол-во"),
+        _row("1.1", "Кабель оптический", "ОКЛ-8", "", "", "км", "5,31"),
+        _row("", "в защитной оболочке", "ТУ 2026", "", "", "", ""),
+    ]
+    m_spans: list[dict] = []
+    mats, _ = parse_materials_table(
+        m_rows, page_num=6, col_roles={"pos": 0, "name": 1, "mark": 2, "unit": 5, "qty": 6},
+        header_rows=1, table_file="page_6_materials.png", span_out=m_spans,
+    )
+    assert len(mats) == 1 and len(m_spans) == 1
+    assert set(mats[0].keys()) == {"page", "pos", "name", "mark", "unit", "qty"}
+    assert "_src" not in mats[0]
+    assert any(s["kind"] == "primary" and s["rows"] == [1] for s in m_spans[0]["spans"])
+    assert any(s["kind"] == "context" and s["rows"] == [2] for s in m_spans[0]["spans"])
+
+    w_rows = [
+        _row("№", "Наименование", "Ед.", "Кол-во"),
+        _row("4", "Прокладка кабеля в трубе", "", ""),
+        _row("", "- ОКЛ-8", "км", "5,18"),
+        _row("", "продолжение строки", "", ""),
+    ]
+    w_state: dict = {"by_id": {}, "parent": [], "dash": []}
+    wrks, *_ = parse_works_table(
+        w_rows, page_num=4, col_roles={"num": 0, "name": 1, "unit": 2, "qty": 3},
+        header_rows=1, table_file="page_4_works.png", span_state=w_state,
+    )
+    assert len(wrks) == 1
+    assert set(wrks[0].keys()) == {"page", "name", "unit", "qty"}
+    w_tags = w_state["by_id"][id(wrks[0])]
+    assert (4, "page_4_works.png", 1, "context") in w_tags
+    assert (4, "page_4_works.png", 2, "primary") in w_tags
+    assert (4, "page_4_works.png", 3, "context") in w_tags
+
+    pdf_path = tmp_path / "ground.pdf"
+    dbg = tmp_path / "dbg"
+    generate_synthetic_project(pdf_path, noisy=False)
+    res = run_pipeline(pdf_path, debug_dir=dbg)
+    assert len(res["materials"]) == 4 and len(res["works"]) == 8
+    for item in res["materials"]:
+        assert set(item.keys()) == {"page", "pos", "name", "mark", "unit", "qty"}
+    for item in res["works"]:
+        assert set(item.keys()) == {"page", "name", "unit", "qty"}
+
+    overlays = studio_app._scan_overlays(dbg)
+    assert len(overlays) >= 2
+    for ov in overlays:
+        assert ov["clean_file"].endswith("_clean.png")
+        assert (dbg / ov["clean_file"]).is_file()
+    # Path traversal and invalid clean overlay names must be rejected
+    assert studio_app._OVERLAY_RE.match("page_1_materials_clean.png")
+    assert not studio_app._OVERLAY_RE.match("../page_1_materials_clean.png")
+    assert not studio_app._OVERLAY_RE.match("page_1_evil_clean.png")
+
+    geom = studio_app._scan_table_geom(dbg)
+    assert len(geom) >= 2
+    for g in geom.values():
+        assert len(g["bbox"]) == 4
+        assert all(0.0 <= v <= 1.0 for v in g["bbox"])
+        assert g["bbox"][0] < g["bbox"][2] and g["bbox"][1] < g["bbox"][3]
+        assert len(g["row_cuts"]) >= 3 and len(g["col_cuts"]) >= 3
+
+    smap = studio_app._load_source_map(dbg)
+    assert len(smap["materials"]) == len(res["materials"])
+    assert len(smap["works"]) == len(res["works"])
+    assert all(len(e["spans"]) >= 1 for e in smap["materials"])
+    assert all(len(e["spans"]) >= 1 for e in smap["works"])
+
+    ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
+    for tok in ("scanStage", "scanOverlay", "btnHighlightToggle", "btnAutoFocus", "btnGridToggle", "findRowAtScanPoint", "renderScanOverlay"):
+        assert tok in ui_html, f"Missing grounding UI token: {tok}"
+    assert not re.search(r"/\*.*?\*/", ui_html, re.DOTALL)
+
+
+def test_audit_p1_fixes_xlsx_partial_prices_prefs_upload_and_ui_contracts(tmp_path: Path, monkeypatch):
+    """Regression suite for P0/P1 audit fixes: partial-price parity, unit dedup, prefs race, early upload reject, UI."""
+    import concurrent.futures
+    import threading
+    import xml.etree.ElementTree as ET
+    from http.server import ThreadingHTTPServer
+
+    # 1. Partial prices in Сводная_СО MUST equal СО_по_листам (no 5x overcount) + whitespace/unit norm
+    payload = {
+        "doc_name": "partial.pdf",
+        "currency": "BYN",
+        "materials": [
+            {"page": 1, "pos": "1", "name": "Труба  ПНД", "mark": "SDR17", "unit": "м.", "qty": 2, "price": 10.0},
+            {"page": 2, "pos": "2", "name": "Труба ПНД", "mark": "SDR17", "unit": "м", "qty": 8, "price": None},
+            {"page": 3, "pos": "3", "name": "Бетон", "mark": "В15", "unit": "м³", "qty": 3, "price": 100.0},
+            {"page": 4, "pos": "4", "name": "Бетон", "mark": "В15", "unit": "м3", "qty": 2, "price": 100.0},
+        ],
+        "works": [],
+        "audit_log": [],
+    }
+    agg = xlsx_export._aggregate_materials(payload["materials"])
+    assert len(agg) == 2
+    assert agg[0]["qty"] == 10.0 and agg[0]["is_partial"] is True and agg[0]["price"] is None
+    assert agg[1]["qty"] == 5.0 and agg[1]["is_partial"] is False and agg[1]["price"] == 100.0
+
+    raw_xlsx = xlsx_export.build_xlsx_bytes(payload)
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(io.BytesIO(raw_xlsx)) as zf:
+        s1 = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        s2 = ET.fromstring(zf.read("xl/worksheets/sheet2.xml"))
+        s1_vals = {c.attrib["r"]: c.find("m:v", ns).text for c in s1.findall(".//m:c", ns) if c.find("m:v", ns) is not None}
+        s2_vals = {c.attrib["r"]: c.find("m:v", ns).text for c in s2.findall(".//m:c", ns) if c.find("m:v", ns) is not None}
+        assert float(s1_vals["G2"]) == 20.0
+        assert float(s1_vals["G3"]) == 500.0
+        assert float(s1_vals["G4"]) == float(s2_vals["H6"]) == 520.0
+        s1_g2_f = s1.find(".//m:c[@r='G2']/m:f", ns)
+        assert s1_g2_f is not None and "'СО_по_листам'!H2+'СО_по_листам'!H3" in (s1_g2_f.text or "")
+
+    # 2. Server: unique prefs tmp file (concurrent saves), valid_units in /api/info, instant .exe reject
+    prefs_file = tmp_path / "settings.json"
+    monkeypatch.setattr(studio_app, "get_prefs_file", lambda: prefs_file)
+
+    token = "audit-fix-token-5555"
+    ctx = studio_app.StudioContext(temp_root=tmp_path / "jobs", token=token, idle_timeout=0)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), studio_app._make_handler(ctx))
+    ctx.port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        def _req(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+            c = http.client.HTTPConnection("127.0.0.1", ctx.port, timeout=10)
+            try:
+                c.request(method, path, body=body, headers=headers or {})
+                r = c.getresponse()
+                return r.status, r.read()
+            finally:
+                c.close()
+
+        st_info, b_info = _req("GET", "/api/info", headers={"X-Studio-Token": token})
+        assert st_info == 200
+        info = json.loads(b_info.decode("utf-8"))
+        vu = set(info.get("valid_units") or [])
+        for must_have in ("шт", "м2", "м3", "1000м2", "скл.м3", "т/км", "маш.-ч"):
+            assert must_have in vu, f"Missing canonical unit in /api/info: {must_have}"
+
+        # Reject invalid extension before reading body
+        st_exe, b_exe = _req(
+            "POST",
+            "/api/upload",
+            body=b"MZ" + b"0" * 1024,
+            headers={"X-Studio-Token": token, "X-File-Name": "malware.exe"},
+        )
+        assert st_exe == 400 and b"PDF" in b_exe
+
+        # Parallel /api/prefs writes must not raise PermissionError / FileNotFoundError
+        def _save_one(i: int) -> int:
+            payload_p = json.dumps({"split": 30 + (i % 20), "theme": "dark" if i % 2 else "light"}).encode("utf-8")
+            st_p, _ = _req("POST", "/api/prefs", body=payload_p, headers={"X-Studio-Token": token, "Content-Type": "application/json"})
+            return st_p
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            results = list(ex.map(_save_one, range(12)))
+        assert all(code == 200 for code in results), f"Expected all 200, got: {results}"
+        assert prefs_file.is_file() and json.loads(prefs_file.read_text(encoding="utf-8")).get("theme") in ("light", "dark")
+    finally:
+        server.shutdown()
+        server.server_close()
+        ctx.shutdown_all()
+
+    # 3. UI contracts: dark color-scheme, select-sm on lowMemSel, focus trap, strict multi-table unresolved check
+    ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
+    for tok in (
+        "color-scheme: dark;",
+        'class="select-sm" id="lowMemSel"',
+        "aboutReturnFocus",
+        "info.valid_units",
+        "u.table_file ? u.table_file !== ov.file",
+        "scheduleNext",
+    ):
+        assert tok in ui_html, f"Missing UI fix token: {tok}"
+    assert not re.search(r"/\*.*?\*/", ui_html, re.DOTALL)
+
+
+def test_slice_a_partial_csv_large_xlsx_units_and_cookie_artifacts(tmp_path: Path):
+    """Verify Slice A fixes: CSV partial priced_sum, >40-row live SUM formula, unit parity, cookie artifacts, UI."""
+    import threading
+    import xml.etree.ElementTree as ET
+    from http.server import ThreadingHTTPServer
+    from smetchik import parsers
+
+    # 1. CSV 1c_materials must preserve priced_sum (never blank) on partially priced materials
+    partial_mats = [
+        {"page": 1, "name": "Кабель", "mark": "ОК", "unit": "м", "qty": 10, "price": 100},
+        {"page": 2, "name": "Кабель", "mark": "ОК", "unit": "м", "qty": 20, "price": None},
+    ]
+    csv_txt = xlsx_export.build_csv_bytes({"materials": partial_mats, "currency": "BYN"}, "1c_materials").decode("utf-8-sig")
+    assert "Кабель;ОК;м;30;;1000,00;1, 2;2" in csv_txt
+
+    # 2. >40 partial-price rows must keep a live compact SUM formula (not freeze to static value)
+    mats_45 = [
+        {"page": i, "name": "Болт", "mark": "М10", "unit": "шт", "qty": 2, "price": 5.0 if i <= 40 else None}
+        for i in range(1, 46)
+    ]
+    raw_45 = xlsx_export.build_xlsx_bytes({"materials": mats_45, "works": [], "currency": "BYN"})
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(io.BytesIO(raw_45)) as zf:
+        s1 = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        g2_f = s1.find(".//m:c[@r='G2']/m:f", ns)
+        g2_v = s1.find(".//m:c[@r='G2']/m:v", ns)
+        assert g2_f is not None and (g2_f.text or "").startswith("SUM('СО_по_листам'!H2:H46)")
+        assert g2_v is not None and float(g2_v.text) == 400.0
+
+    # Non-contiguous rows collapse cleanly into multiple range/cell terms
+    cf = xlsx_export._compact_sum_formula("СО_по_листам", "H", [2, 3, 4, 7, 10, 11])
+    assert cf == "SUM('СО_по_листам'!H2:H4,'СО_по_листам'!H7,'СО_по_листам'!H10:H11)"
+
+    # 3. export_valid_units parity with is_valid_unit for NRR-2022 road/landscaping units
+    exported = set(parsers.export_valid_units())
+    for unit in ("т/ч", "к-т", "к-кт", "м.пог", "п/м", "10деревьев", "100опор", "1000ям", "скл.м3", "10скл.м3"):
+        assert parsers.is_valid_unit(unit), unit
+        assert unit in exported, f"Missing in export_valid_units: {unit}"
+
+    # 4. Artifacts load via HttpOnly cookie alone (no ?token= query leakage needed)
+    token = "cookie-artifact-test-token-1234"
+    ctx = studio_app.StudioContext(temp_root=tmp_path / "jobs", token=token, idle_timeout=0)
+    jid = "0123456789abcdef"
+    dbg_dir = tmp_path / "jobs" / jid / "dbg"
+    dbg_dir.mkdir(parents=True)
+    png_stub = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    (dbg_dir / "page_1_materials_clean.png").write_bytes(png_stub)
+    ctx.jobs[jid] = studio_app.JobState(
+        job_id=jid,
+        doc_name="doc.pdf",
+        job_dir=dbg_dir.parent,
+        input_pdf=dbg_dir.parent / "input.pdf",
+        output_json=dbg_dir.parent / "answer.json",
+        debug_dir=dbg_dir,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), studio_app._make_handler(ctx))
+    ctx.port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", ctx.port, timeout=10)
+        try:
+            c.request("GET", f"/?token={token}")
+            r1 = c.getresponse()
+            r1.read()
+            cookie_hdr = r1.getheader("Set-Cookie", "").split(";", 1)[0]
+            assert r1.status == 200 and cookie_hdr
+            c.request("GET", f"/artifacts/{jid}/page_1_materials_clean.png", headers={"Cookie": cookie_hdr})
+            r2 = c.getresponse()
+            body2 = r2.read()
+            assert r2.status == 200 and body2 == png_stub
+        finally:
+            c.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        ctx.shutdown_all()
+
+    # 5. Studio UI Slice A contracts (no token in img src, partial agg, dirty flag, orig.pos, WCAG dark check)
+    ui_html = (ROOT / "scripts" / "studio_ui.html").read_text(encoding="utf-8")
+    assert "?token=${encodeURIComponent(TOKEN)}" not in ui_html
+    for tok in (
+        "normAggText",
+        "normAggUnit",
+        "isPartial",
+        "pricedSum",
+        "readErrorMessage",
+        "state.dirty",
+        "nextMaterialPos",
+        'role="separator"',
+        "html[data-theme=\"dark\"] .check-btn.checked",
+        "--err: hsl(4, 84%, 71%);",
+        'el.searchInput.value = "";',
+    ):
+        assert tok in ui_html, f"Missing Slice A UI token: {tok}"
+    assert not re.search(r"/\*.*?\*/", ui_html, re.DOTALL)
+
+
+def test_slice_b_low_mem_pdfium_cap_batch_budget_streaming_and_prefs_refresh(tmp_path: Path, monkeypatch):
+    """Hard tests for Slice B: pre-render PDFium pixel cap, batch pixel budget, streaming uploads, live max_kept_jobs."""
+    import struct
+    import threading
+    from http.server import ThreadingHTTPServer
+    import pytest
+    from PIL import Image
+    from pypdf import PdfWriter
+    from scripts import pdf_build
+    from smetchik import pdf_loader
+
+    # 1. Pre-render PDFium zoom cap scales down BEFORE allocating bitmap when low_mem max_page_pixels < MAX_PAGE_PIXELS
+    giant_pdf = tmp_path / "giant_vector.pdf"
+    w = PdfWriter()
+    w.add_blank_page(width=2000.0, height=2000.0)  # ~6944x6944 = 48.2 MP at 250 DPI
+    with giant_pdf.open("wb") as fh:
+        w.write(fh)
+    pages_low = list(pdf_loader.iter_pdf_pages(giant_pdf, render_dpi=250, max_page_pixels=4_000_000))
+    assert len(pages_low) == 1
+    lh, lw = pages_low[0].image.shape[:2]
+    assert lh * lw <= 4_000_000 and lh * lw >= 3_500_000
+
+    # Normal hard limit still rejects > MAX_PAGE_PIXELS cleanly
+    huge_pdf = tmp_path / "huge.pdf"
+    w2 = PdfWriter()
+    w2.add_blank_page(width=5000.0, height=5000.0)  # ~301 MP at 250 DPI
+    with huge_pdf.open("wb") as fh:
+        w2.write(fh)
+    with pytest.raises(ValueError, match="exceeds"):
+        list(pdf_loader.iter_pdf_pages(huge_pdf, render_dpi=250, max_page_pixels=4_000_000))
+
+    # 2. Batch total pixel budget blocks OOM bombs cleanly
+    im = Image.new("RGB", (200, 200), (255, 255, 255))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    png_b = buf.getvalue()
+    with pytest.raises(ValueError, match="лимит"):
+        pdf_build.pack_images_to_pdf(
+            [("p1.png", png_b), ("p2.png", png_b), ("p3.png", png_b)],
+            tmp_path / "boom.pdf",
+            max_total_pixels=100_000,  # 3 * 40,000 = 120,000 > 100,000
+        )
+
+    # 3. Streaming batch decoder rejects corrupt trailing garbage & accepts valid stream
+    def _pack_bin(pairs: list[tuple[str, bytes]]) -> bytes:
+        chunks = [struct.pack(">I", len(pairs))]
+        for nm, bb in pairs:
+            nb = nm.encode("utf-8")
+            chunks.extend([struct.pack(">H", len(nb)), nb, struct.pack(">I", len(bb)), bb])
+        return b"".join(chunks)
+
+    bad_bin = tmp_path / "bad.bin"
+    bad_bin.write_bytes(_pack_bin([("a.png", png_b)]) + b"X")
+    with pytest.raises(ValueError, match="Лишние байты"):
+        list(studio_app._iter_batch_images_file(bad_bin))
+
+    # 4. Studio live refresh_memory_profile updates max_kept_jobs + streaming upload/batch + export semaphore 429
+    prefs_file = tmp_path / "prefs_b.json"
+    monkeypatch.setattr(studio_app, "get_prefs_file", lambda: prefs_file)
+    token = "slice-b-token-9999"
+    ctx = studio_app.StudioContext(temp_root=tmp_path / "jobs_b", token=token, idle_timeout=0, low_mem="auto")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), studio_app._make_handler(ctx))
+    ctx.port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        def _req(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+            c = http.client.HTTPConnection("127.0.0.1", ctx.port, timeout=15)
+            try:
+                c.request(method, path, body=body, headers=headers or {})
+                r = c.getresponse()
+                return r.status, r.read()
+            finally:
+                c.close()
+
+        st_p, _ = _req(
+            "POST",
+            "/api/prefs",
+            body=b'{"lowMem":"on"}',
+            headers={"X-Studio-Token": token, "Content-Type": "application/json"},
+        )
+        assert st_p == 200 and ctx.max_kept_jobs == 3 and ctx.mem_profile.low_mem is True
+
+        st_p2, _ = _req(
+            "POST",
+            "/api/prefs",
+            body=b'{"lowMem":"off"}',
+            headers={"X-Studio-Token": token, "Content-Type": "application/json"},
+        )
+        assert st_p2 == 200 and ctx.max_kept_jobs == 12 and ctx.mem_profile.low_mem is False
+
+        # Export semaphore rejects saturated concurrent export with 429
+        assert ctx._export_sem.acquire(blocking=False)
+        assert ctx._export_sem.acquire(blocking=False)
+        try:
+            st_429, _ = _req(
+                "POST",
+                "/api/export/xlsx",
+                body=b'{"materials":[],"works":[]}',
+                headers={"X-Studio-Token": token, "Content-Type": "application/json"},
+            )
+            assert st_429 == 429
+        finally:
+            ctx._export_sem.release()
+            ctx._export_sem.release()
+
+        # Verify temp dir leaves zero dangling .up_/.batch_ temp files after invalid streaming upload
+        st_bad_pdf, _ = _req(
+            "POST",
+            "/api/upload",
+            body=b"not-a-pdf",
+            headers={"X-Studio-Token": token, "X-File-Name": "fake.pdf"},
+        )
+        assert st_bad_pdf == 400
+        leftovers = [p for p in (tmp_path / "jobs_b").iterdir() if p.name.startswith((".up_", ".batch_"))]
+        assert leftovers == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        ctx.shutdown_all()

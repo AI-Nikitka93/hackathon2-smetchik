@@ -72,7 +72,8 @@ _PAGE_LINE_RE = re.compile(
     r"^\[P(\d+)(?:_t(\d+))?\]\s+rot=(\d+)\s+skew=([-\d.]+)\s+(.*)$"
 )
 _DONE_LINE_RE = re.compile(r"^Done in ([\d.]+)s:\s+(\d+) materials,\s+(\d+) works")
-_OVERLAY_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works|ignore)\.png\Z")
+_OVERLAY_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works|ignore)(?:_clean)?\.png\Z")
+_OVERLAY_GRID_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works|ignore)\.png\Z")
 _CELLS_JSON_RE = re.compile(r"^page_(\d+)(?:_t(\d+))?_(materials|works)_cells\.json\Z")
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{16}\Z")
 
@@ -117,18 +118,123 @@ def _scan_overlays(debug_dir: Path) -> list[dict[str, Any]]:
     for p in sorted(debug_dir.iterdir()):
         if not p.is_file():
             continue
-        m = _OVERLAY_RE.match(p.name)
+        m = _OVERLAY_GRID_RE.match(p.name)
         if not m:
             continue
+        clean_name = p.name[:-4] + "_clean.png"
+        clean_file = clean_name if (debug_dir / clean_name).is_file() else ""
         out.append(
             {
                 "file": p.name,
+                "clean_file": clean_file,
                 "page": int(m.group(1)),
                 "table_index": int(m.group(2)) if m.group(2) is not None else 0,
                 "kind": m.group(3),
             }
         )
     out.sort(key=lambda o: (o["page"], o["table_index"]))
+    return out
+
+
+def _scan_table_geom(debug_dir: Path) -> dict[str, dict[str, Any]]:
+    """Load normalized table geometry & column roles per overlay file for Studio highlighting."""
+    if not debug_dir.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(debug_dir.iterdir()):
+        if not p.is_file():
+            continue
+        m = _CELLS_JSON_RE.match(p.name)
+        if not m:
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        geom = data.get("geometry")
+        if not isinstance(geom, dict):
+            continue
+        bbox = geom.get("bbox")
+        col_cuts = geom.get("col_cuts")
+        row_cuts = geom.get("row_cuts")
+        if (
+            not isinstance(bbox, list)
+            or len(bbox) != 4
+            or not isinstance(col_cuts, list)
+            or len(col_cuts) < 2
+            or not isinstance(row_cuts, list)
+            or len(row_cuts) < 2
+        ):
+            continue
+        table_file = str(data.get("table_file") or "")
+        if not _OVERLAY_GRID_RE.match(table_file):
+            pg = int(m.group(1))
+            t_idx = int(m.group(2)) if m.group(2) is not None else 0
+            kind = m.group(3)
+            suffix = f"_t{t_idx}" if t_idx > 0 else ""
+            table_file = f"page_{pg}{suffix}_{kind}.png"
+        col_roles = data.get("col_roles") if isinstance(data.get("col_roles"), dict) else {}
+        out[table_file] = {
+            "page": int(data.get("page", m.group(1))),
+            "table_index": int(data.get("table_index", m.group(2) or 0)),
+            "kind": str(data.get("kind") or m.group(3)),
+            "header_rows": int(data.get("header_rows", 0)),
+            "col_roles": {
+                str(k): int(v)
+                for k, v in col_roles.items()
+                if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+            },
+            "bbox": [float(v) for v in bbox],
+            "col_cuts": [float(v) for v in col_cuts],
+            "row_cuts": [float(v) for v in row_cuts],
+        }
+    return out
+
+
+def _load_source_map(debug_dir: Path) -> dict[str, list[dict[str, Any]]]:
+    path = debug_dir / "studio_source_map.json"
+    if not path.is_file():
+        return {"materials": [], "works": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"materials": [], "works": []}
+    if not isinstance(data, dict):
+        return {"materials": [], "works": []}
+    out: dict[str, list[dict[str, Any]]] = {"materials": [], "works": []}
+    for sec in ("materials", "works"):
+        raw_list = data.get(sec)
+        if not isinstance(raw_list, list):
+            continue
+        clean_list: list[dict[str, Any]] = []
+        for entry in raw_list:
+            spans_clean: list[dict[str, Any]] = []
+            raw_spans = entry.get("spans") if isinstance(entry, dict) else None
+            if isinstance(raw_spans, list):
+                for sp in raw_spans:
+                    if not isinstance(sp, dict):
+                        continue
+                    tf = str(sp.get("table") or "")
+                    if not _OVERLAY_GRID_RE.match(tf):
+                        continue
+                    rows = sp.get("rows")
+                    if not isinstance(rows, list):
+                        continue
+                    r_clean = [int(r) for r in rows if isinstance(r, int) and not isinstance(r, bool) and r >= 0]
+                    if not r_clean:
+                        continue
+                    spans_clean.append(
+                        {
+                            "page": int(sp.get("page", 1)),
+                            "table": tf,
+                            "kind": "primary" if sp.get("kind") == "primary" else "context",
+                            "rows": r_clean,
+                        }
+                    )
+            clean_list.append({"spans": spans_clean})
+        out[sec] = clean_list
     return out
 
 
@@ -292,10 +398,17 @@ def _scan_unresolved_rows(debug_dir: Path, parsed_result: dict[str, Any]) -> lis
                 if raw_qty
                 else "Кол-во не читается / пусто"
             )
+            table_file = str(data.get("table_file") or "")
+            if not _OVERLAY_GRID_RE.match(table_file):
+                suffix = f"_t{_tidx}" if _tidx > 0 else ""
+                table_file = f"page_{_pg}{suffix}_{kind}.png"
             unresolved.append(
                 {
                     "section": kind,
                     "page": page_num,
+                    "table_index": _tidx,
+                    "table_file": table_file,
+                    "row_index": r_idx,
                     "pos": pos_clean,
                     "name": name,
                     "mark": _normalize_mark(raw_mark) if kind == "materials" else "",
@@ -372,6 +485,80 @@ def _is_valid_image_bytes(data: bytes) -> bool:
         return False
 
 
+def _is_valid_image_file(path: Path) -> bool:
+    if not path.is_file() or path.stat().st_size <= 0:
+        return False
+    from PIL import Image
+
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+    try:
+        with Image.open(path) as im:
+            w, h = im.size
+            if w <= 0 or h <= 0 or w * h > MAX_IMAGE_PIXELS:
+                return False
+            im.verify()
+        return True
+    except Exception:
+        return False
+
+
+def _iter_batch_images_file(path: Path):
+    """Stream-decode binary batch format from disk, yielding one validated (name, bytes) item at a time."""
+    total_size = path.stat().st_size
+    if total_size < 4:
+        raise ValueError("Пустой или повреждённый пакет изображений")
+    with path.open("rb") as fh:
+        hdr = fh.read(4)
+        if len(hdr) != 4:
+            raise ValueError("Пустой или повреждённый пакет изображений")
+        (count,) = struct.unpack(">I", hdr)
+        if count < 1 or count > MAX_BATCH_IMAGES:
+            raise ValueError(f"Число изображений должно быть от 1 до {MAX_BATCH_IMAGES}")
+        for _ in range(count):
+            nlen_b = fh.read(2)
+            if len(nlen_b) != 2:
+                raise ValueError("Некорректный заголовок пакета изображений")
+            (name_len,) = struct.unpack(">H", nlen_b)
+            if name_len < 1 or name_len > 512:
+                raise ValueError("Некорректная длина имени файла в пакете")
+            raw_name_b = fh.read(name_len)
+            if len(raw_name_b) != name_len:
+                raise ValueError("Некорректная длина имени файла в пакете")
+            raw_name = raw_name_b.decode("utf-8", errors="strict")
+            safe_name = Path(raw_name).name or "image.png"
+            ext = Path(safe_name).suffix.lower()
+            if ext not in SUPPORTED_IMAGE_EXTS:
+                raise ValueError(f"Неподдерживаемый формат файла: {safe_name}")
+            ilen_b = fh.read(4)
+            if len(ilen_b) != 4:
+                raise ValueError(f"Повреждённые данные файла: {safe_name}")
+            (img_len,) = struct.unpack(">I", ilen_b)
+            if img_len < 1 or img_len > MAX_UPLOAD_BYTES:
+                raise ValueError(f"Повреждённые данные файла: {safe_name}")
+            img_bytes = fh.read(img_len)
+            if len(img_bytes) != img_len:
+                raise ValueError(f"Повреждённые данные файла: {safe_name}")
+            if not _is_valid_image_bytes(img_bytes):
+                raise ValueError(f"Файл не является корректным изображением: {safe_name}")
+            yield (safe_name, img_bytes)
+        if fh.read(1):
+            raise ValueError("Лишние байты в конце пакета изображений")
+
+
+def _stream_batch_file_to_pdf(batch_path: Path, out_pdf: Path) -> int:
+    try:
+        from scripts import pdf_build
+    except ImportError:
+        import pdf_build  # type: ignore[no-redef]
+
+    return pdf_build.pack_image_stream_to_pdf(
+        _iter_batch_images_file(batch_path),
+        out_pdf,
+        max_images=MAX_BATCH_IMAGES,
+        max_pixels=MAX_IMAGE_PIXELS,
+    )
+
+
 def _count_input_pages(path: Path) -> int:
     if path.suffix.lower() in SUPPORTED_IMAGE_EXTS:
         from PIL import Image
@@ -446,6 +633,8 @@ class JobState:
     status: str = "running"  # running | done | error
     events: list[dict[str, Any]] = field(default_factory=list)
     overlays: list[dict[str, Any]] = field(default_factory=list)
+    table_geom: dict[str, dict[str, Any]] = field(default_factory=dict)
+    source_map: dict[str, list[dict[str, Any]]] = field(default_factory=lambda: {"materials": [], "works": []})
     result: dict[str, Any] = field(default_factory=lambda: {"materials": [], "works": []})
     unresolved: list[dict[str, Any]] = field(default_factory=list)
     raw_answer_json: str = ""
@@ -484,32 +673,59 @@ def _load_prefs() -> dict[str, Any]:
     return out
 
 
+_PREFS_LOCK = threading.Lock()
+
+
 def _save_prefs(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("Preferences must be a JSON object")
-    current = _load_prefs()
-    for k in _PREF_ALLOWED_KEYS:
-        if k in payload:
-            current[k] = payload[k]
-    # Re-validate merged dict strictly
-    clean: dict[str, Any] = {}
-    if current.get("theme") in ("light", "dark"):
-        clean["theme"] = current["theme"]
-    if current.get("currency") in ("BYN", "RUB"):
-        clean["currency"] = current["currency"]
-    if isinstance(current.get("showCost"), bool):
-        clean["showCost"] = current["showCost"]
-    split = current.get("split")
-    if isinstance(split, (int, float)) and not isinstance(split, bool) and 24 <= float(split) <= 72:
-        clean["split"] = float(split)
-    if current.get("lowMem") in ("auto", "on", "off"):
-        clean["lowMem"] = current["lowMem"]
-    path = get_prefs_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp_path, path)
-    return clean
+    with _PREFS_LOCK:
+        current = _load_prefs()
+        for k in _PREF_ALLOWED_KEYS:
+            if k in payload:
+                current[k] = payload[k]
+        # Re-validate merged dict strictly
+        clean: dict[str, Any] = {}
+        if current.get("theme") in ("light", "dark"):
+            clean["theme"] = current["theme"]
+        if current.get("currency") in ("BYN", "RUB"):
+            clean["currency"] = current["currency"]
+        if isinstance(current.get("showCost"), bool):
+            clean["showCost"] = current["showCost"]
+        split = current.get("split")
+        if isinstance(split, (int, float)) and not isinstance(split, bool) and 24 <= float(split) <= 72:
+            clean["split"] = float(split)
+        if current.get("lowMem") in ("auto", "on", "off"):
+            clean["lowMem"] = current["lowMem"]
+        path = get_prefs_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=path.parent,
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                tmp.write(json.dumps(clean, ensure_ascii=False, indent=2) + "\n")
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            for attempt in range(4):
+                try:
+                    os.replace(tmp_path, path)
+                    break
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(0.05)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+        return clean
 
 
 def _auto_cpu_threads() -> int:
@@ -552,6 +768,7 @@ class StudioContext:
         self.lock = threading.Lock()
         self._run_sem = threading.Semaphore(1)
         self._upload_sem = threading.Semaphore(1)
+        self._export_sem = threading.Semaphore(2)
         self._job_guard = ProcessJobGuard()
         self.client_seen = False
         self.started_at = time.monotonic()
@@ -610,6 +827,87 @@ class StudioContext:
                 del self.jobs[jid]
                 to_remove.append(job.job_dir)
         return to_remove
+
+    def refresh_memory_profile(self) -> None:
+        with _PREFS_LOCK:
+            prefs = _load_prefs()
+        eff_mode = self.low_mem_mode
+        if eff_mode == "auto" and prefs.get("lowMem") in ("on", "off"):
+            eff_mode = str(prefs["lowMem"])
+        prof = resolve_memory_profile(eff_mode)
+        with self.lock:
+            self.mem_profile = prof
+            self.max_kept_jobs = prof.max_kept_jobs
+            stale_dirs = self._prune_old_jobs_locked()
+        for stale in stale_dirs:
+            shutil.rmtree(stale, ignore_errors=True)
+
+    def create_job_from_file(self, doc_name: str, src_path: Path, input_ext: str = ".pdf") -> JobState:
+        ext = input_ext.lower()
+        if ext != ".pdf" and ext not in SUPPORTED_IMAGE_EXTS:
+            raise ValueError(f"Unsupported input extension: {input_ext}")
+        self.refresh_memory_profile()
+        job_id = secrets.token_hex(8)
+        job_dir = self.temp_root / job_id
+        debug_dir = job_dir / "dbg"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        in_path = job_dir / f"input{ext}"
+        out_json = job_dir / "answer.json"
+        try:
+            shutil.move(str(src_path), str(in_path))
+            total_pages = _count_input_pages(in_path)
+        except Exception:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
+        job = JobState(
+            job_id=job_id,
+            doc_name=doc_name,
+            job_dir=job_dir,
+            input_pdf=in_path,
+            output_json=out_json,
+            debug_dir=debug_dir,
+            total_pages=total_pages,
+        )
+        with self.lock:
+            self.jobs[job_id] = job
+            stale_dirs = self._prune_old_jobs_locked()
+        for stale in stale_dirs:
+            shutil.rmtree(stale, ignore_errors=True)
+        t = threading.Thread(target=self._run_job, args=(job,), daemon=True)
+        t.start()
+        return job
+
+    def create_batch_image_job_from_file(self, doc_name: str, batch_path: Path) -> JobState:
+        self.refresh_memory_profile()
+        job_id = secrets.token_hex(8)
+        job_dir = self.temp_root / job_id
+        debug_dir = job_dir / "dbg"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        in_pdf = job_dir / "input.pdf"
+        out_json = job_dir / "answer.json"
+        try:
+            total_pages = _stream_batch_file_to_pdf(batch_path, in_pdf)
+        except Exception:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
+        job = JobState(
+            job_id=job_id,
+            doc_name=doc_name,
+            job_dir=job_dir,
+            input_pdf=in_pdf,
+            output_json=out_json,
+            debug_dir=debug_dir,
+            total_pages=total_pages,
+            independent_pages=True,
+        )
+        with self.lock:
+            self.jobs[job_id] = job
+            stale_dirs = self._prune_old_jobs_locked()
+        for stale in stale_dirs:
+            shutil.rmtree(stale, ignore_errors=True)
+        t = threading.Thread(target=self._run_job, args=(job,), daemon=True)
+        t.start()
+        return job
 
     def create_job(self, doc_name: str, file_bytes: bytes, input_ext: str = ".pdf") -> JobState:
         ext = input_ext.lower()
@@ -793,12 +1091,16 @@ class StudioContext:
                     if isinstance(summary, dict):
                         summary["unresolved_warning"] = f"Не удалось просканировать спорные строки: {exc}"
                 ovs_final = _scan_overlays(job.debug_dir)
+                table_geom = _scan_table_geom(job.debug_dir)
+                source_map = _load_source_map(job.debug_dir)
                 with job.lock:
                     job.raw_answer_json = raw_json
                     job.result = parsed
                     job.unresolved = unresolved
                     job.summary = summary
                     job.overlays = ovs_final
+                    job.table_geom = table_geom
+                    job.source_map = source_map
                     if job.elapsed_s <= 0:
                         job.elapsed_s = round(time.perf_counter() - t0, 2)
                     job.status = "done"
@@ -972,6 +1274,8 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 if eff_mode == "auto" and prefs.get("lowMem") in ("on", "off"):
                     eff_mode = str(prefs["lowMem"])
                 eff_prof = resolve_memory_profile(eff_mode)
+                from smetchik.parsers import export_valid_units
+
                 self._send_json(
                     200,
                     {
@@ -988,6 +1292,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                         "low_mem_mode": eff_mode,
                         "low_mem_reason": eff_prof.reason,
                         "ocr_threads": _auto_cpu_threads(),
+                        "valid_units": export_valid_units(),
                     },
                 )
                 return
@@ -1013,6 +1318,8 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                         "status": job.status,
                         "events": list(job.events),
                         "overlays": list(job.overlays),
+                        "table_geom": dict(job.table_geom),
+                        "source_map": dict(job.source_map),
                         "result": job.result,
                         "unresolved": list(job.unresolved),
                         "raw_answer_json": job.raw_answer_json,
@@ -1086,6 +1393,48 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 return None
             return bytes(buf)
 
+        def _read_body_to_file(self, dst_path: Path, max_bytes: int) -> int | None:
+            if (self.headers.get("Transfer-Encoding") or "").strip():
+                self.close_connection = True
+                self._send_json(400, {"error": "Transfer-Encoding is not supported; send Content-Length"})
+                return None
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                dst_path.parent.mkdir(parents=True, exist_ok=True)
+                dst_path.write_bytes(b"")
+                return 0
+            try:
+                length = int(raw_len)
+            except ValueError:
+                self._send_json(400, {"error": "Invalid Content-Length"})
+                return None
+            if length < 0:
+                self._send_json(400, {"error": "Invalid Content-Length"})
+                return None
+            if length > max_bytes:
+                self.close_connection = True
+                self._send_json(413, {"error": f"Payload exceeds {max_bytes // (1024 * 1024)} MiB limit"})
+                return None
+            remaining = length
+            try:
+                dst_path.parent.mkdir(parents=True, exist_ok=True)
+                with dst_path.open("wb") as out_f:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(remaining, 1 << 20))
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        remaining -= len(chunk)
+            except OSError as exc:
+                dst_path.unlink(missing_ok=True)
+                self._send_json(500, {"error": f"Upload write error: {exc}"})
+                return None
+            if remaining > 0:
+                dst_path.unlink(missing_ok=True)
+                self._send_json(400, {"error": "Truncated request body"})
+                return None
+            return length
+
         def do_POST(self) -> None:  # noqa: N802
             if not self._valid_host():
                 self._send_json(403, {"error": "Invalid Host header"})
@@ -1102,6 +1451,7 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                     return
                 try:
                     saved = _save_prefs(json.loads(data.decode("utf-8")))
+                    ctx.refresh_memory_profile()
                 except Exception as exc:
                     self._send_json(400, {"error": str(exc)})
                     return
@@ -1131,28 +1481,33 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json(429, {"error": "Уже выполняется загрузка другого файла. Повторите через секунду."})
                     return
                 try:
-                    data = self._read_body(MAX_UPLOAD_BYTES)
-                    if data is None:
+                    raw_name = self.headers.get("X-File-Name") or "document.pdf"
+                    doc_name = _sanitize_doc_name(raw_name, "document.pdf")
+                    ext = Path(doc_name).suffix.lower() or ".pdf"
+                    if ext != ".pdf" and ext not in SUPPORTED_IMAGE_EXTS:
+                        self.close_connection = True
+                        self._send_json(400, {"error": "Поддерживаются только PDF и изображения (.png, .jpg, .webp, .bmp, .tif)"})
                         return
+                    tmp_up = ctx.temp_root / f".up_{secrets.token_hex(8)}{ext}"
                     try:
-                        raw_name = self.headers.get("X-File-Name") or "document.pdf"
-                        doc_name = _sanitize_doc_name(raw_name, "document.pdf")
-                        ext = Path(doc_name).suffix.lower() or ".pdf"
+                        n_bytes = self._read_body_to_file(tmp_up, MAX_UPLOAD_BYTES)
+                        if n_bytes is None:
+                            return
                         if ext == ".pdf":
-                            if not data.startswith(b"%PDF-"):
+                            with tmp_up.open("rb") as fh:
+                                head = fh.read(5)
+                            if head != b"%PDF-":
                                 self._send_json(400, {"error": "Файл не является корректным PDF (нет заголовка %PDF-)"})
                                 return
-                        elif ext in SUPPORTED_IMAGE_EXTS:
-                            if not _is_valid_image_bytes(data):
-                                self._send_json(400, {"error": "Файл не является корректным изображением"})
-                                return
-                        else:
-                            self._send_json(400, {"error": "Поддерживаются только PDF и изображения (.png, .jpg, .webp, .bmp, .tif)"})
+                        elif not _is_valid_image_file(tmp_up):
+                            self._send_json(400, {"error": "Файл не является корректным изображением"})
                             return
-                        job = ctx.create_job(doc_name, data, input_ext=ext)
+                        job = ctx.create_job_from_file(doc_name, tmp_up, input_ext=ext)
                     except Exception as exc:
                         self._send_json(400, {"error": str(exc)})
                         return
+                    finally:
+                        tmp_up.unlink(missing_ok=True)
                 finally:
                     ctx._upload_sem.release()
                 self._send_json(
@@ -1166,19 +1521,19 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                     self._send_json(429, {"error": "Уже выполняется загрузка другого пакета. Повторите через секунду."})
                     return
                 try:
-                    data = self._read_body(MAX_BATCH_UPLOAD_BYTES)
-                    if data is None:
-                        return
+                    tmp_batch = ctx.temp_root / f".batch_{secrets.token_hex(8)}.bin"
                     try:
-                        items = _parse_batch_images_payload(data)
-                        del data
-                        raw_name = self.headers.get("X-File-Name") or f"Фото ({len(items)} листов)"
-                        doc_name = _sanitize_doc_name(raw_name, f"Фото ({len(items)} листов)")
-                        job = ctx.create_batch_image_job(doc_name, items)
-                        del items
+                        n_bytes = self._read_body_to_file(tmp_batch, MAX_BATCH_UPLOAD_BYTES)
+                        if n_bytes is None:
+                            return
+                        raw_name = self.headers.get("X-File-Name") or "Фото (пакет)"
+                        doc_name = _sanitize_doc_name(raw_name, "Фото (пакет)")
+                        job = ctx.create_batch_image_job_from_file(doc_name, tmp_batch)
                     except Exception as exc:
                         self._send_json(400, {"error": str(exc)})
                         return
+                    finally:
+                        tmp_batch.unlink(missing_ok=True)
                 finally:
                     ctx._upload_sem.release()
                 self._send_json(
@@ -1188,15 +1543,21 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/export/xlsx":
-                data = self._read_body(20 * 1024 * 1024)
-                if data is None:
+                if not ctx._export_sem.acquire(blocking=False):
+                    self._send_json(429, {"error": "Уже выполняется экспорт. Повторите через секунду."})
                     return
                 try:
-                    payload = xlsx_export.validate_export_payload(json.loads(data.decode("utf-8")))
-                    xlsx = xlsx_export.build_xlsx_bytes(payload)
-                except Exception as exc:
-                    self._send_json(400, {"error": f"Export error: {exc}"})
-                    return
+                    data = self._read_body(20 * 1024 * 1024)
+                    if data is None:
+                        return
+                    try:
+                        payload = xlsx_export.validate_export_payload(json.loads(data.decode("utf-8")))
+                        xlsx = xlsx_export.build_xlsx_bytes(payload)
+                    except Exception as exc:
+                        self._send_json(400, {"error": f"Export error: {exc}"})
+                        return
+                finally:
+                    ctx._export_sem.release()
                 self._send_bytes(
                     200,
                     xlsx,
@@ -1206,18 +1567,24 @@ def _make_handler(ctx: StudioContext) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/export/csv":
-                data = self._read_body(20 * 1024 * 1024)
-                if data is None:
+                if not ctx._export_sem.acquire(blocking=False):
+                    self._send_json(429, {"error": "Уже выполняется экспорт. Повторите через секунду."})
                     return
                 try:
-                    payload = xlsx_export.validate_export_payload(json.loads(data.decode("utf-8")))
-                    preset = str(payload.get("preset") or "1c_materials")
-                    if preset not in ("1c_materials", "grand_works"):
-                        preset = "1c_materials"
-                    csv_bytes = xlsx_export.build_csv_bytes(payload, preset=preset)
-                except Exception as exc:
-                    self._send_json(400, {"error": f"Export error: {exc}"})
-                    return
+                    data = self._read_body(20 * 1024 * 1024)
+                    if data is None:
+                        return
+                    try:
+                        payload = xlsx_export.validate_export_payload(json.loads(data.decode("utf-8")))
+                        preset = str(payload.get("preset") or "1c_materials")
+                        if preset not in ("1c_materials", "grand_works"):
+                            preset = "1c_materials"
+                        csv_bytes = xlsx_export.build_csv_bytes(payload, preset=preset)
+                    except Exception as exc:
+                        self._send_json(400, {"error": f"Export error: {exc}"})
+                        return
+                finally:
+                    ctx._export_sem.release()
                 self._send_bytes(
                     200,
                     csv_bytes,

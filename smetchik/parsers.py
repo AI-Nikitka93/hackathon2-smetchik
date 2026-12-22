@@ -333,6 +333,31 @@ _UNIT_EXACT_PREFIXES = (
 )
 
 
+_COUNTABLE_SCALED_UNITS = (
+    "деревьев", "деревьевиликустарников", "пней", "опор", "одиночныхопор", "знаков",
+    "ям", "шпал", "резов", "перерезов", "стыков", "стоек", "подкосов", "приставок",
+    "кустов", "креплений", "проходов", "хлыстов", "колонок-поглотителей",
+    "перемычки", "перемычек", "отверстий", "приборов", "мест", "рам", "анкеров",
+    "хомутов", "котлов", "комплектовштанг",
+)
+_COUNTABLE_SCALED_RE = re.compile(
+    r"(?:10|100|1000)(?:" + "|".join(_COUNTABLE_SCALED_UNITS) + r")"
+)
+
+
+def export_valid_units() -> list[str]:
+    """Return sorted canonical valid units (exact + NRR multiplier forms) for Studio UI anomaly sync."""
+    merged = set(_UNIT_EXACT_PREFIXES) | set(_UNIT_EXACT_MAP.values()) | set(_UNIT_COUNTABLE_NRR)
+    merged.update({"т/ч", "к-т", "к-кт", "м.пог", "п/м", "тыс.м", "тыс.т"})
+    for mult in ("1", "10", "100", "1000"):
+        for base in ("м", "м2", "м3", "км", "т", "кг", "л", "га", "шт", "п.м", "м.п", "пог.м", "чел.-ч", "маш.-ч", "скл.м3"):
+            merged.add(f"{mult}{base}")
+    for mult in ("10", "100", "1000"):
+        for base in _COUNTABLE_SCALED_UNITS:
+            merged.add(f"{mult}{base}")
+    return sorted(u for u in merged if u)
+
+
 def is_valid_unit(u: str) -> bool:
     if not u:
         return False
@@ -343,10 +368,7 @@ def is_valid_unit(u: str) -> bool:
         return len(low) <= 16
     if re.fullmatch(r"(?:1|10|100|1000)(?:м[23]?|км|т|кг|л|га|шт|п\.?м|м\.?п|пог\.?м|чел\.?-?ч|маш\.?-?ч|скл\.?м3)", low):
         return True
-    if re.fullmatch(
-        r"(?:10|100|1000)(?:деревьев|деревьевиликустарников|пней|опор|одиночныхопор|знаков|ям|шпал|резов|перерезов|стыков|стоек|подкосов|приставок|кустов|креплений|проходов|хлыстов|колонок-поглотителей|перемычки|перемычек|отверстий|приборов|мест|рам|анкеров|хомутов|котлов|комплектовштанг)",
-        low,
-    ):
+    if _COUNTABLE_SCALED_RE.fullmatch(low):
         return True
     if re.fullmatch(r"(?:пог\.?м|м\.?п|м\.?пог|п/м|маш\.?-?ч|чел\.?-?ч|маш\.?-?см|авто-?маш\.?-?ч|тыс\.?(?:шт|м[23]?|т)|к-?кт|к-т)", low):
         return True
@@ -863,6 +885,44 @@ def map_works_columns(header_rows: list[list[str]], n_cols: int) -> dict[str, in
 # Specification (materials) parser
 # ---------------------------------------------------------------------------
 
+def _append_src_tag(
+    tags: list[tuple[int, str, int, str]],
+    page_num: int,
+    table_file: str,
+    row_idx: int,
+    kind: str = "primary",
+) -> None:
+    """Append a row-provenance tag, upgrading 'context' to 'primary' on duplicate."""
+    for idx, (pg, tf, r_i, kd) in enumerate(tags):
+        if pg == page_num and tf == table_file and r_i == row_idx:
+            if kd != "primary" and kind == "primary":
+                tags[idx] = (pg, tf, r_i, "primary")
+            return
+    tags.append((page_num, table_file, row_idx, kind))
+
+
+def _pack_source_spans(tags: list[tuple[int, str, int, str]]) -> list[dict[str, Any]]:
+    """Group row-provenance tags into compact UI spans ordered by page/table/kind."""
+    grouped: dict[tuple[int, str, str], set[int]] = {}
+    order: list[tuple[int, str, str]] = []
+    # Dedupe so a row never appears as both primary and context
+    row_best: dict[tuple[int, str, int], str] = {}
+    for pg, tf, r_i, kd in tags:
+        rk = (pg, tf, r_i)
+        if rk not in row_best or kd == "primary":
+            row_best[rk] = "primary" if kd == "primary" else "context"
+    for (pg, tf, r_i), kd in row_best.items():
+        gk = (pg, tf, kd)
+        if gk not in grouped:
+            grouped[gk] = set()
+            order.append(gk)
+        grouped[gk].add(r_i)
+    return [
+        {"page": pg, "table": tf, "kind": kd, "rows": sorted(grouped[(pg, tf, kd)])}
+        for pg, tf, kd in order
+    ]
+
+
 def parse_materials_table(
     rows: list[ParsedRow],
     page_num: int,
@@ -871,6 +931,8 @@ def parse_materials_table(
     carry_over_item: dict[str, Any] | None = None,
     carry_over_items: list[dict[str, Any]] | None = None,
     return_group: bool = False,
+    table_file: str = "",
+    span_out: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], Any]:
     """Parse Specification rows into materials list with page provenance."""
     i_pos = col_roles.get("pos", 0)
@@ -887,9 +949,17 @@ def parse_materials_table(
     items: list[dict[str, Any]] = []
     seed_group: list[dict[str, Any]] = []
     if carry_over_items:
-        seed_group = [dict(x) for x in carry_over_items if x is not None]
+        for x in carry_over_items:
+            if x is not None:
+                cloned = dict(x)
+                if "_src" in x:
+                    cloned["_src"] = list(x["_src"])
+                seed_group.append(cloned)
     elif carry_over_item is not None:
-        seed_group = [carry_over_item]
+        cloned = dict(carry_over_item)
+        if "_src" in carry_over_item:
+            cloned["_src"] = list(carry_over_item["_src"])
+        seed_group = [cloned]
     if seed_group:
         items.extend(seed_group)
     last_item: dict[str, Any] | None = seed_group[-1] if seed_group else None
@@ -997,6 +1067,7 @@ def parse_materials_table(
                         "mark": raw_mark,
                         "unit": u,
                         "qty": q,
+                        "_src": [(page_num, table_file, r_idx, "primary")],
                     }
                     items.append(item)
                     emitted_group.append(item)
@@ -1012,6 +1083,7 @@ def parse_materials_table(
                     "mark": raw_mark,
                     "unit": u_val,
                     "qty": q_val,
+                    "_src": [(page_num, table_file, r_idx, "primary")],
                 }
                 items.append(item)
                 last_item = item
@@ -1028,6 +1100,7 @@ def parse_materials_table(
                 if raw_mark:
                     # Prefer keeping the primary mark first, append TU/standard info
                     tgt["mark"] = f"{tgt['mark']} {raw_mark}".strip() if tgt["mark"] else raw_mark
+                _append_src_tag(tgt.setdefault("_src", []), page_num, table_file, r_idx, "context")
             continue
 
         # Case 3: Unnumbered row WITH valid unit / dual pairs
@@ -1040,6 +1113,7 @@ def parse_materials_table(
                 last_item["name"] = f"{last_item['name']} {name}".strip()
             if raw_mark:
                 last_item["mark"] = f"{last_item['mark']} {raw_mark}".strip() if last_item["mark"] else raw_mark
+            _append_src_tag(last_item.setdefault("_src", []), page_num, table_file, r_idx, "primary")
             if pairs:
                 last_item["unit"] = pairs[0][0]
                 last_item["qty"] = pairs[0][1]
@@ -1052,6 +1126,7 @@ def parse_materials_table(
                         "mark": last_item["mark"],
                         "unit": u,
                         "qty": q,
+                        "_src": list(last_item.get("_src", [])),
                     }
                     items.append(extra)
                     emitted_group.append(extra)
@@ -1075,6 +1150,7 @@ def parse_materials_table(
                     "mark": raw_mark,
                     "unit": u,
                     "qty": q,
+                    "_src": [(page_num, table_file, r_idx, "primary")],
                 }
                 items.append(item)
                 emitted_group.append(item)
@@ -1088,6 +1164,7 @@ def parse_materials_table(
                 "mark": raw_mark,
                 "unit": norm_u,
                 "qty": qty_val,
+                "_src": [(page_num, table_file, r_idx, "primary")],
             }
             items.append(item)
             last_item = item
@@ -1107,6 +1184,8 @@ def parse_materials_table(
                 "unit": it["unit"],
                 "qty": it["qty"],
             })
+            if span_out is not None:
+                span_out.append({"spans": _pack_source_spans(it.get("_src", []))})
     if return_group:
         return out, last_items
     return out, last_item
@@ -1127,6 +1206,8 @@ def parse_works_table(
     pending_parent_no_qty: bool = False,
     pending_dash_subitem: str | None = None,
     return_dash: bool = False,
+    table_file: str = "",
+    span_state: dict[str, Any] | None = None,
 ) -> tuple[Any, ...]:
     """Parse ВОР rows into works list, handling sub-items, dual values, and 'Потребное кол-во'."""
     i_num = col_roles.get("num", 0)
@@ -1141,6 +1222,21 @@ def parse_works_table(
 
     works: list[dict[str, Any]] = []
     last_emitted_refs: list[dict[str, Any]] = list(carry_over_works) if carry_over_works else []
+
+    by_id: dict[int, list[tuple[int, str, int, str]]] | None = None
+    if span_state is not None:
+        by_id = span_state.setdefault("by_id", {})
+        span_state.setdefault("parent", [])
+        span_state.setdefault("dash", [])
+
+    def _reset_spans() -> None:
+        if span_state is not None:
+            span_state["parent"] = []
+            span_state["dash"] = []
+
+    def _record_obj(obj: dict[str, Any], tags: list[tuple[int, str, int, str]]) -> None:
+        if by_id is not None:
+            by_id[id(obj)] = list(tags)
 
     for r_idx, row in enumerate(rows):
         if r_idx < header_rows:
@@ -1176,6 +1272,7 @@ def parse_works_table(
             last_emitted_refs = []
             pending_parent_no_qty = False
             pending_dash_subitem = None
+            _reset_spans()
             continue
 
         # Exit "Потребное количество" on new numbered item OR centered section header
@@ -1195,6 +1292,7 @@ def parse_works_table(
                 last_emitted_refs = []
                 pending_parent_no_qty = False
                 pending_dash_subitem = None
+                _reset_spans()
                 continue
             else:
                 continue
@@ -1205,6 +1303,7 @@ def parse_works_table(
             last_emitted_refs = []
             pending_parent_no_qty = False
             pending_dash_subitem = None
+            _reset_spans()
             continue
 
         # Stray single-digit junk row (e.g. '0')
@@ -1217,6 +1316,7 @@ def parse_works_table(
             last_emitted_refs = []
             pending_parent_no_qty = False
             pending_dash_subitem = None
+            _reset_spans()
             continue
 
         # Case 1: Dash-prefixed sub-item
@@ -1226,17 +1326,27 @@ def parse_works_table(
                 full_name = f"{parent_work} {sub_name}".strip()
             else:
                 full_name = sub_name
+            cur_tags: list[tuple[int, str, int, str]] = []
+            if span_state is not None:
+                if parent_work:
+                    cur_tags.extend(span_state["parent"])
+                _append_src_tag(cur_tags, page_num, table_file, r_idx, "primary")
             if pairs:
                 last_emitted_refs = []
                 for unit, qty in pairs:
                     obj = {"page": page_num, "name": full_name, "unit": unit, "qty": qty}
                     works.append(obj)
                     last_emitted_refs.append(obj)
+                    _record_obj(obj, cur_tags)
                 pending_parent_no_qty = False
                 pending_dash_subitem = None
+                if span_state is not None:
+                    span_state["dash"] = []
             else:
                 pending_dash_subitem = full_name
                 last_emitted_refs = []
+                if span_state is not None:
+                    span_state["dash"] = cur_tags
             continue
 
         # Case 2: Numbered work item row
@@ -1245,11 +1355,15 @@ def parse_works_table(
             parent_work = clean_parent if clean_parent else None
             last_emitted_refs = []
             pending_dash_subitem = None
+            if span_state is not None:
+                span_state["parent"] = [(page_num, table_file, r_idx, "context")]
+                span_state["dash"] = []
             if pairs:
                 for unit, qty in pairs:
                     obj = {"page": page_num, "name": clean_parent, "unit": unit, "qty": qty}
                     works.append(obj)
                     last_emitted_refs.append(obj)
+                    _record_obj(obj, [(page_num, table_file, r_idx, "primary")])
                 pending_parent_no_qty = False
             else:
                 pending_parent_no_qty = True
@@ -1257,33 +1371,52 @@ def parse_works_table(
 
         # Case 3: Unnumbered non-dash row WITH qty/unit -> standalone work item (or continuation with qty)
         if pairs:
+            cur_tags = []
             if pending_dash_subitem:
                 full_name = _clean_text(f"{pending_dash_subitem} {raw_name}") if raw_name else pending_dash_subitem
                 pending_dash_subitem = None
                 pending_parent_no_qty = False
+                if span_state is not None:
+                    cur_tags.extend(span_state["dash"])
+                    _append_src_tag(cur_tags, page_num, table_file, r_idx, "primary")
+                    span_state["dash"] = []
             elif pending_parent_no_qty and parent_work:
                 full_name = f"{parent_work} {raw_name}".strip() if raw_name else parent_work
                 pending_parent_no_qty = False
+                if span_state is not None:
+                    cur_tags.extend(span_state["parent"])
+                    _append_src_tag(cur_tags, page_num, table_file, r_idx, "primary")
             else:
                 full_name = raw_name
                 if raw_name:
                     parent_work = raw_name.rstrip(":").strip()
+                    if span_state is not None:
+                        span_state["parent"] = [(page_num, table_file, r_idx, "context")]
+                if span_state is not None:
+                    _append_src_tag(cur_tags, page_num, table_file, r_idx, "primary")
             last_emitted_refs = []
             for unit, qty in pairs:
                 obj = {"page": page_num, "name": full_name, "unit": unit, "qty": qty}
                 works.append(obj)
                 last_emitted_refs.append(obj)
+                _record_obj(obj, cur_tags)
             continue
 
         # Case 4: Unnumbered, non-dash, no qty -> wrapped continuation line!
         if raw_name:
             if pending_dash_subitem:
                 pending_dash_subitem = _clean_text(f"{pending_dash_subitem} {raw_name}")
+                if span_state is not None:
+                    _append_src_tag(span_state["dash"], page_num, table_file, r_idx, "primary")
             elif last_emitted_refs:
                 for obj in last_emitted_refs:
                     obj["name"] = _clean_text(f"{obj['name']} {raw_name}")
+                    if by_id is not None:
+                        _append_src_tag(by_id.setdefault(id(obj), []), page_num, table_file, r_idx, "context")
             elif pending_parent_no_qty and parent_work:
                 parent_work = _clean_text(f"{parent_work} {raw_name}").rstrip(":").strip()
+                if span_state is not None:
+                    _append_src_tag(span_state["parent"], page_num, table_file, r_idx, "context")
 
     if return_dash:
         return works, parent_work, in_required_materials, last_emitted_refs, pending_parent_no_qty, pending_dash_subitem

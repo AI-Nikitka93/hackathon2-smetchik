@@ -238,6 +238,8 @@ def _detect_superscript_digit(inner_bgr: np.ndarray, tess_ok: bool, recognize_fn
         and 10 <= c[5] <= marea * 0.70
     ]
     if sup_cands:
+        # Prefer the largest valid superscript component, breaking ties by proximity to main right edge
+        sup_cands.sort(key=lambda c: (-c[5], abs(c[1] - (mx + mw))))
         ci, sx, sy, sw, sh, _, _ = sup_cands[0]
         # Isolate ONLY the superscript component on clean white background (no adjacent '/' bleed)
         mask = labels[sy:sy + sh, sx:sx + sw] == ci
@@ -1032,7 +1034,7 @@ class LocalOCREngine:
             if not val or not any(ch.isdigit() for ch in val) or not re.fullmatch(r"[\d\s.,]+", val):
                 return False
             compact = re.sub(r"\s+", "", val).replace(",", ".")
-            if re.fullmatch(r"20\d{2}|\d{1,2}\.\d{2}(?:\.\d{2,4})?", compact):
+            if re.fullmatch(r"20[1-3]\d|(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.(?:19|20)?\d{2}", compact):
                 return False
             return True
 

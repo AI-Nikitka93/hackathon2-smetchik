@@ -753,14 +753,14 @@ def test_debug_dir_preserves_unrelated_files_without_sentinel(tmp_path):
 
 
 def test_cli_version_and_runtime_error_handling(tmp_path, monkeypatch, capsys):
-    """--version exits 0 with smetchik 1.3.0-beta; RuntimeError exits 1 cleanly without traceback."""
+    """--version exits 0 with smetchik 1.3.0; RuntimeError exits 1 cleanly without traceback."""
     import solve
     import smetchik.pipeline as pl
 
     with pytest.raises(SystemExit) as exc_info:
         solve.main(["--version"])
     assert exc_info.value.code == 0
-    assert "smetchik 1.3.0-beta" in capsys.readouterr().out
+    assert "smetchik 1.3.0" in capsys.readouterr().out
 
     pdf = tmp_path / "blank.pdf"
     out = tmp_path / "out.json"
@@ -1234,6 +1234,31 @@ def test_colored_numeric_correction_replaces_struck_number():
     cv2.putText(stamped_year, "410", (14, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (25, 25, 25), 2)
     cv2.putText(stamped_year, "2025", (105, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (190, 95, 45), 2)
     assert ocr.extract_colored_numeric_correction(stamped_year) is None
+
+    # Regression: valid decimal/round handwritten quantities ('12.50', '2000') must NOT be dropped as dates,
+    # while dotted calendar dates ('12.05.2026') must still be rejected.
+    dec_edit = np.full((70, 240, 3), 255, dtype=np.uint8)
+    cv2.rectangle(dec_edit, (0, 0), (239, 69), (15, 15, 15), 2)
+    cv2.putText(dec_edit, "10.00", (10, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (25, 25, 25), 2)
+    cv2.line(dec_edit, (8, 38), (92, 34), (30, 30, 210), 2)
+    cv2.putText(dec_edit, "12.50", (118, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 210), 2)
+    dec_corr = ocr.extract_colored_numeric_correction(dec_edit)
+    assert dec_corr is not None and parse_qty(dec_corr[0]) == 12.5
+
+    year_qty_edit = np.full((70, 240, 3), 255, dtype=np.uint8)
+    cv2.rectangle(year_qty_edit, (0, 0), (239, 69), (15, 15, 15), 2)
+    cv2.putText(year_qty_edit, "1500", (10, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (25, 25, 25), 2)
+    cv2.line(year_qty_edit, (8, 38), (90, 34), (30, 30, 210), 2)
+    cv2.putText(year_qty_edit, "2000", (116, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 210), 2)
+    yr_corr = ocr.extract_colored_numeric_correction(year_qty_edit)
+    assert yr_corr is not None and parse_qty(yr_corr[0]) == 2000
+
+    date_edit = np.full((70, 280, 3), 255, dtype=np.uint8)
+    cv2.rectangle(date_edit, (0, 0), (279, 69), (15, 15, 15), 2)
+    cv2.putText(date_edit, "450", (10, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (25, 25, 25), 2)
+    cv2.line(date_edit, (8, 38), (74, 34), (30, 30, 210), 2)
+    cv2.putText(date_edit, "12.05.2026", (92, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (30, 30, 210), 2)
+    assert ocr.extract_colored_numeric_correction(date_edit) is None
 
 
 def test_iter_pdf_pages_supports_png_jpg_exif_and_multipage_tiff(tmp_path: Path):

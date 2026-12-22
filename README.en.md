@@ -1,11 +1,11 @@
 # Smetchik — Engineering Documentation Parser (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)
-[![Beta EXE](https://img.shields.io/badge/portable%20beta-v1.3.0--beta-orange)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta)
+[![Release](https://img.shields.io/badge/release-v1.3.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)
+[![Portable EXE](https://img.shields.io/badge/windows-portable%20EXE-2ea44f)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
-[![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen)](#running-tests)
+[![Tests](https://img.shields.io/badge/tests-99%20passed-brightgreen)](#running-tests)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#development)
 
 [Русский](README.md) | **English**
@@ -21,21 +21,21 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 </p>
 <p align="center"><em><code>--debug-dir</code> overlay generated from the synthetic <code>demo_sample.pdf</code> attached to Release <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (no private contest PDFs are published).</em></p>
 
-## Download `v1.3.0-beta` Portable EXE (Windows 10/11 x64, No Python)
+## Download `v1.3.0` Portable EXE (Windows 10/11 x64, No Python)
 
-> **Status:** `Pre-release` (beta). [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) remains the stable `Latest` release.
+> **Status:** stable release (`Latest`).
 
-**[Download `Smetchik-1.3.0-beta-win64-Portable.zip` (127.26 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/Smetchik-1.3.0-beta-win64-Portable.zip)** · [Release page `v1.3.0-beta`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/SHA256SUMS.txt)
+**[Download `Smetchik-1.3.0-win64-Portable.zip` (124.50 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0/Smetchik-1.3.0-win64-Portable.zip)** · [Release page `v1.3.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0/SHA256SUMS.txt)
 
 1. **Extract the entire archive** to a regular folder (e.g. `D:\Smetchik`) — do not launch `Smetchik.exe` from inside the ZIP.
 2. Double-click **`Smetchik.exe`** — **no Python and no internet required** (all 7 local OCR models are bundled).
-3. If Windows SmartScreen displays a warning (unsigned beta build), click **"More info" → "Run anyway"**.
-4. **Low-RAM & 2× laptop speedup:** auto CPU thread selection (`2..8` in Studio; **`121 s → 61 s`** on a 16 GB laptop), automatic **8 GB Low-Memory** profile (`−42%` PeakWS: `1556.9 → 903.2 MiB`), manual toggle under **About**. *(Archive SHA-256: `b6782c5d988c0c4f5b75ca2fc52d80d7f7b90b3a2b395f345d2be4c09e8b640a`.)*
+3. If Windows SmartScreen displays a warning (unsigned build), click **"More info" → "Run anyway"**.
+4. **Low-RAM (8 GB) & streaming uploads:** auto CPU thread selection (`2..8` in Studio), automatic **8 GB Low-Memory** profile (`−42.4%` PeakWS on the 9-page PDF: `1564.4 → 901.7 MiB` in `Smetchik.exe`, `1558.8 → 897.1 MiB` in `.venv`), pre-render PDFium zoom cap before allocation, streaming file/batch uploads with a `400 MP` pixel budget, and live toggle under **About**. *(Archive SHA-256: `2585fb17ffccbcf9037b7562b5df99aa70a9d721d4e628e4b02b0d13d74cf1c1`.)*
 
-## Quick Start (Windows, No Terminal — stable `v1.2.0`)
+## Quick Start (From Source, Windows)
 
 1. Install [Python 3.10+](https://www.python.org/downloads/) (check **"Add python.exe to PATH"** during setup).
-2. Download and extract the ZIP archive from [Release v1.2.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
+2. Download and extract the source archive from [Release v1.3.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0).
 3. Double-click **`run_studio.bat`** — on first launch it automatically sets up the environment and downloads local OCR files (~31 MB), then opens **Smetchik Studio**: drop a PDF or photos → review extracted tables beside the scan → export Excel or `answer.json`. *(For JSON only without a window, double-click `run_smetchik.bat`.)*
 
 ## Prerequisites & Getting the Project
@@ -44,8 +44,8 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 - **Python 3.10+** (verified on Python `3.12.10`). On Windows, install from [python.org](https://www.python.org/downloads/) and check **"Add python.exe to PATH"**. Verify with `python --version` (or `python3 --version` on Linux/macOS).
 - **Disk & RAM:** ~**321 MiB** on disk (runtime-only `.venv` ~`290 MiB` + models ~`31.13 MiB`; nearly **2× smaller** than v1.0.0 by dropping `pymupdf` and moving `scipy`/`pytest`/`pytesseract` into `requirements-dev.txt`). Pages are streamed one at a time.
 - **Get the project (pick one):**
-  - **GitHub Releases (`v1.2.0`):** download the source archive (plus synthetic `demo_sample.pdf` and `demo_sample_expected.json`) from [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) and extract it.
-  - **Git:** `git clone --branch v1.2.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git && cd hackathon2-smetchik`
+  - **GitHub Releases (`v1.3.0`):** download the portable EXE or source archive (synthetic `demo_sample.pdf` and `demo_sample_expected.json` are attached to [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)) from [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0) and extract it.
+  - **Git:** `git clone --branch v1.3.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git && cd hackathon2-smetchik`
 
 ## Installation
 
@@ -102,7 +102,7 @@ For side-by-side verification of detected table overlays on PDF/image pages, inl
 ```
 
 - **Zero extra dependencies** — both the local server (`scripts/studio_app.py`) and native `.xlsx`/CSV exporter (`scripts/xlsx_export.py`) use pure Python stdlib and bind strictly to `127.0.0.1`.
-- **Studio v1.2.0 features:** open a PDF, image, or batch of photos (up to 200 sheets), review tables side-by-side with the scan (clean `1280×800` compact layout with zero horizontal overflow), fill in crossed-out or unreadable numbers on the **"Требуют ввода"** tab, add/delete/edit rows (`Enter`), `Undo/Redo`, unsaved-edits guard, price CSV import (`UTF-8` / `Windows-1251`), formula-ready Excel `.xlsx` export, and a cancel button; **Belarus NRR-2022 road-construction support:** expanded units & road headers, multi-row merged subheaders, shadow illumination normalization, colored-stamp fake-column filtering, and white-padded numeric OCR recovery. *(Technical details: `150 MiB` batch cap with `--independent-pages`, cached `<v>` formula values, `beforeunload` + confirm, RFC-4180 CSV, light/dark theme, strict CSP nonce & port-bound `Host`, `Escape` menu close, and `prefers-reduced-motion`.)*
+- **Studio v1.3.0 features:** everything in `v1.2.0` (PDF/photo/batch up to 200 sheets, side-by-side `1280×800` review, **"Требуют ввода"**, `Undo/Redo`, price CSV import, formula-ready Excel `.xlsx`, Belarus NRR-2022 road-construction support) **plus:** partial-price consistency across UI/XLSX/CSV (including compact `SUM` ranges for `>40` rows), unified `export_valid_units()`, cookie-only `/artifacts/` auth (no `?token=` in `img[src]`), dark-mode WCAG AA contrast fixes, streaming uploads & photo-batch pixel budget, concurrent export semaphore (`429`), pre-render PDFium cap for **8 GB RAM**, and live `lowMem` prefs refresh. *(Technical details: `150 MiB` batch cap with `--independent-pages`, cached `<v>` formula values, `beforeunload` + confirm, RFC-4180 CSV, light/dark theme, strict CSP nonce & port-bound `Host`, `Escape` menu close, and `prefers-reduced-motion`.)*
 - **Reference output preserved:** Studio spawns `solve.py` in a separate process and leaves the contest PDF `answer.json` byte-for-byte identical.
 
 ### 1-Click Launch (Windows, no terminal required)
@@ -129,12 +129,13 @@ Flags:
 - `--models-dir <path>` — path to local ONNX models directory (default: `./models`; SHA-256 checked automatically);
 - `--threads <N>` — ONNX Runtime / OpenVINO and BLAS/OMP thread count (`>= 1`, default: `1` for strict determinism);
 - `--backend {onnxruntime,openvino}` — OCR inference backend (default: `onnxruntime`; `openvino` requires `requirements-openvino.txt`);
+- `--low-mem {auto,on,off}` — memory profile for 8 GB PCs (`auto` by default);
 - `--dpi <N>` — fallback render DPI for vector/rotated PDF pages (`50..600`, default: `250`);
 - `--use-tesseract` — enable optional Tesseract OCR fallback (off by default);
 - `--independent-pages` — process each sheet independently (no cross-page state carry-over or document-wide mark consensus; useful for unrelated image batches);
 - `--debug-dir <path>` — writes Unicode-safe PNG table-grid overlays, extracted cell JSONs, and page summary; cleans prior artifacts **only** if listed in the `.smetchik_debug` manifest (written in `finally` even if aborted);
 - `-v` — verbose per-page progress log (also prints full traceback on error);
-- `--version` — print version (`smetchik 1.2.0`).
+- `--version` — print version (`smetchik 1.3.0`).
 
 **Exit codes:** `0` — success; `1` — PDF/model/runtime error; `2` — invalid CLI arguments (bad `--dpi`/`--threads`, directory instead of file, same input/output path).
 
@@ -173,7 +174,7 @@ Flags:
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Expected: **`93 passed`** (exit code `0`, with `requirements-dev.txt` installed).
+Expected: **`99 passed`** (exit code `0`, with `requirements-dev.txt` installed).
 
 ## Performance & Resources
 
@@ -181,7 +182,10 @@ Expected: **`93 passed`** (exit code `0`, with `requirements-dev.txt` installed)
 - **Disk & memory:** **`321.0 MiB`** on disk (runtime-only `.venv` `289.89 MiB` + `./models/` `31.13 MiB`, **`-45.9%`** vs v1.0.0 `593.8 MiB`); peak RAM on the 9-page scan is **`1550.5 MiB`** (`-115.2 MiB` vs v1.0.0 `1665.7 MiB`). Safety caps: `500` pages, `120_000_000` pixels/page, `100 MiB` max native embedded image.
 - **9-page contest PDF (every configuration produced byte-identical `answer.json`, `21 materials`, `51 works`, `SHA256: 281AA4D66C270480F7F147AF9E750576DE8390CA53A04AF8D344FBFC8A0E40C5`, LF):**
   - `onnxruntime --threads 1` (default): **`36.50 s`** (`1.40×` faster than v1.0.0 `51.25 s`), Peak RAM `1550.5 MiB`;
-  - `onnxruntime --threads 4`: **`25.64 s`** (`2.00×`), Peak RAM `1555.4 MiB`;
+  - `onnxruntime --threads 4 --low-mem off` (`.venv`, fresh v1.3.0 run): **`24.99 s`**, PeakWS **`1558.8 MiB`** (exact `SHA256`);
+  - `onnxruntime --threads 4 --low-mem on` (`.venv`, 8 GB Low-Memory): **`17.53 s`**, PeakWS **`897.1 MiB`** (**`−42.4%`**, `21M/51W`, identical quantities & units; minor OCR character diffs possible in text);
+  - `Smetchik.exe --threads 4 --low-mem off` (portable): **`25.66 s`**, PeakWS **`1564.4 MiB`** (exact `SHA256`);
+  - `Smetchik.exe --threads 4 --low-mem on` (portable, 8 GB Low-Memory): **`21.14 s`**, PeakWS **`901.7 MiB`** (**`−42.4%`**, `21M/51W`);
   - `onnxruntime --threads 8`: **`16.33 s`** (`3.14×`), Peak RAM `1560.4 MiB`;
   - `openvino --threads 1` (optional `requirements-openvino.txt`, `.venv` `531.4 MiB`): **`18.86 s`** (`2.72×`), Peak RAM `2702.6 MiB`;
   - `openvino --threads 4`: **`10.99 s`** (`4.66×`), Peak RAM `2804.2 MiB`.

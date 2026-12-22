@@ -377,7 +377,13 @@ def _extract_single_native_bgr(reader: PdfReader, page: Any, page_num: int) -> n
     return None
 
 
-def _render_pdfium_page(pd_doc: pdfium.PdfDocument, idx: int, render_dpi: int, page_num: int) -> np.ndarray:
+def _render_pdfium_page(
+    pd_doc: pdfium.PdfDocument,
+    idx: int,
+    render_dpi: int,
+    page_num: int,
+    max_page_pixels: int = MAX_PAGE_PIXELS,
+) -> np.ndarray:
     page = pd_doc[idx]
     bitmap = None
     try:
@@ -387,11 +393,37 @@ def _render_pdfium_page(pd_doc: pdfium.PdfDocument, idx: int, render_dpi: int, p
         est_h = math.ceil(float(ph_pt) * zoom)
         if est_w <= 0 or est_h <= 0:
             raise ValueError(f"Page {page_num} rendered to an empty image at {render_dpi} DPI")
-        if est_w * est_h > MAX_PAGE_PIXELS:
-            raise ValueError(
-                f"Page {page_num} estimated render exceeds {MAX_PAGE_PIXELS} pixels: "
-                f"{est_w}x{est_h} at {render_dpi} DPI"
-            )
+        if est_w * est_h > max_page_pixels:
+            if max_page_pixels < MAX_PAGE_PIXELS and est_w * est_h <= MAX_PAGE_PIXELS:
+                zoom *= math.sqrt(max_page_pixels / float(est_w * est_h))
+                est_w = max(1, math.ceil(float(pw_pt) * zoom))
+                est_h = max(1, math.ceil(float(ph_pt) * zoom))
+                for _ in range(8):
+                    if est_w * est_h <= max_page_pixels:
+                        break
+                    ratio = math.sqrt(max_page_pixels / float(est_w * est_h))
+                    zoom *= min(0.99, ratio * 0.995)
+                    est_w = max(1, math.ceil(float(pw_pt) * zoom))
+                    est_h = max(1, math.ceil(float(ph_pt) * zoom))
+                if est_w * est_h > max_page_pixels:
+                    # Extreme aspect ratio where ceil clamps one dimension to 1 px.
+                    zoom = min(
+                        zoom,
+                        (max_page_pixels / max(1, est_h)) / max(float(pw_pt), 1e-6),
+                        (max_page_pixels / max(1, est_w)) / max(float(ph_pt), 1e-6),
+                    )
+                    est_w = max(1, math.ceil(float(pw_pt) * zoom))
+                    est_h = max(1, math.ceil(float(ph_pt) * zoom))
+            elif max_page_pixels < MAX_PAGE_PIXELS and est_w * est_h > MAX_PAGE_PIXELS:
+                raise ValueError(
+                    f"Page {page_num} estimated render exceeds {MAX_PAGE_PIXELS} pixels: "
+                    f"{est_w}x{est_h} at {render_dpi} DPI"
+                )
+            else:
+                raise ValueError(
+                    f"Page {page_num} estimated render exceeds {MAX_PAGE_PIXELS} pixels: "
+                    f"{est_w}x{est_h} at {render_dpi} DPI"
+                )
         bitmap = page.render(scale=zoom, fill_color=(255, 255, 255, 255), rev_byteorder=False)
         arr = bitmap.to_numpy()
         mode = str(getattr(bitmap, "mode", "BGR")).upper()
@@ -419,6 +451,7 @@ def iter_pdf_pages(
     pdf_path: str | Path,
     render_dpi: int = 250,
     max_pages: int = MAX_PAGES,
+    max_page_pixels: int = MAX_PAGE_PIXELS,
 ) -> Iterator[LoadedPage]:
     """Yield each PDF page lazily as a BGR numpy array (keeps 1 page in RAM).
 
@@ -452,7 +485,7 @@ def iter_pdf_pages(
             else:
                 if pd_doc is None:
                     pd_doc = pdfium.PdfDocument(str(path))
-                bgr = _render_pdfium_page(pd_doc, idx, render_dpi, pnum)
+                bgr = _render_pdfium_page(pd_doc, idx, render_dpi, pnum, max_page_pixels=max_page_pixels)
                 yield LoadedPage(page_num=pnum, image=bgr, source="rendered")
     finally:
         if pd_doc is not None:

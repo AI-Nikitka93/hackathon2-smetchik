@@ -194,15 +194,23 @@ def _styles_xml() -> bytes:
     ).encode("utf-8")
 
 
+def _norm_agg_text(val: Any) -> str:
+    return re.sub(r"\s+", " ", str(val or "").strip()).lower().replace("ё", "е")
+
+
+def _norm_agg_unit(val: Any) -> str:
+    return _norm_agg_text(val).replace("²", "2").replace("³", "3").rstrip(".")
+
+
 def _aggregate_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str, str], dict[str, Any]] = {}
-    for row in materials:
-        name = str(row.get("name", "")).strip()
-        mark = str(row.get("mark", "")).strip()
-        unit = str(row.get("unit", "")).strip()
+    for row_idx, row in enumerate(materials, 2):
+        name = re.sub(r"\s+", " ", str(row.get("name", "")).strip())
+        mark = re.sub(r"\s+", " ", str(row.get("mark", "")).strip())
+        unit = re.sub(r"\s+", " ", str(row.get("unit", "")).strip()).rstrip(".")
         qty = _safe_num(row.get("qty")) or 0.0
         price = _safe_num(row.get("price"))
-        key = (name.lower(), mark.lower(), unit.lower())
+        key = (_norm_agg_text(name), _norm_agg_text(mark), _norm_agg_unit(unit))
         if key not in groups:
             groups[key] = {
                 "name": name,
@@ -212,27 +220,37 @@ def _aggregate_materials(materials: list[dict[str, Any]]) -> list[dict[str, Any]
                 "pages": set(),
                 "price_weighted": 0.0,
                 "price_qty": 0.0,
+                "has_unpriced": False,
+                "s2_rows": [],
                 "count": 0,
             }
         g = groups[key]
         g["qty"] += qty
         g["count"] += 1
+        g["s2_rows"].append(row_idx)
         if row.get("page") is not None:
             g["pages"].add(row.get("page"))
         if price is not None:
             g["price_weighted"] += price * qty
             g["price_qty"] += qty
+        else:
+            g["has_unpriced"] = True
 
     out: list[dict[str, Any]] = []
     for g in groups.values():
-        avg_price = (g["price_weighted"] / g["price_qty"]) if g["price_qty"] > 0 else None
+        has_priced = g["price_qty"] > 0
+        is_partial = has_priced and g["has_unpriced"]
+        avg_price = (g["price_weighted"] / g["price_qty"]) if has_priced else None
         out.append(
             {
                 "name": g["name"],
                 "mark": g["mark"],
                 "unit": g["unit"],
                 "qty": round(g["qty"], 6),
-                "price": round(avg_price, 2) if avg_price is not None else None,
+                "price": None if is_partial else (round(avg_price, 2) if avg_price is not None else None),
+                "priced_sum": round(g["price_weighted"], 2) if has_priced else 0.0,
+                "is_partial": is_partial,
+                "s2_rows": list(g["s2_rows"]),
                 "pages": ", ".join(
                     str(p)
                     for p in sorted(
@@ -269,6 +287,24 @@ def _make_row(row_idx: int, cells: list[str], height: float | None = None) -> st
     return f'<row r="{row_idx}"{ht}>{"".join(cells)}</row>'
 
 
+def _compact_sum_formula(sheet_name: str, col: str, rows: list[int], max_len: int = 7500) -> str | None:
+    """Build a compact live Excel SUM formula over possibly non-contiguous row indices."""
+    uniq = sorted(set(int(r) for r in rows if int(r) >= 1))
+    if not uniq:
+        return None
+    ranges: list[str] = []
+    start = end = uniq[0]
+    for r in uniq[1:]:
+        if r == end + 1:
+            end = r
+        else:
+            ranges.append(f"'{sheet_name}'!{col}{start}:{col}{end}" if end > start else f"'{sheet_name}'!{col}{start}")
+            start = end = r
+    ranges.append(f"'{sheet_name}'!{col}{start}:{col}{end}" if end > start else f"'{sheet_name}'!{col}{start}")
+    formula = f"SUM({','.join(ranges)})"
+    return formula if len(formula) <= max_len else None
+
+
 def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
     """Build a native 4-sheet .xlsx workbook with live Excel formulas and cached <v> values."""
     payload = validate_export_payload(payload)
@@ -299,7 +335,21 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
     s1_total_val = 0.0
     for idx, item in enumerate(agg, 1):
         r = idx + 1
-        row_sum = (float(item["qty"]) * float(item["price"])) if item["price"] is not None else 0.0
+        if item.get("is_partial"):
+            row_sum = float(item.get("priced_sum") or 0.0)
+            s2_refs = item.get("s2_rows") or []
+            if 1 <= len(s2_refs) <= 40:
+                sum_formula = "+".join(f"'СО_по_листам'!H{sr}" for sr in s2_refs)
+                g_cell = _cell_formula(f"G{r}", sum_formula, 2, cached_value=round(row_sum, 2))
+            else:
+                compact_f = _compact_sum_formula("СО_по_листам", "H", s2_refs)
+                if compact_f is not None:
+                    g_cell = _cell_formula(f"G{r}", compact_f, 2, cached_value=round(row_sum, 2))
+                else:
+                    g_cell = _cell_num(f"G{r}", round(row_sum, 2), 2)
+        else:
+            row_sum = (float(item["qty"]) * float(item["price"])) if item["price"] is not None else 0.0
+            g_cell = _cell_formula(f"G{r}", f"IF(ISNUMBER(F{r}),E{r}*F{r},0)", 2, cached_value=round(row_sum, 2))
         s1_total_val += row_sum
         s1_rows.append(
             _make_row(
@@ -311,7 +361,7 @@ def build_xlsx_bytes(payload: dict[str, Any]) -> bytes:
                     _cell_str(f"D{r}", item["unit"], 0),
                     _cell_num(f"E{r}", item["qty"], 3),
                     _cell_num(f"F{r}", item["price"], 2),
-                    _cell_formula(f"G{r}", f"IF(ISNUMBER(F{r}),E{r}*F{r},0)", 2, cached_value=round(row_sum, 2)),
+                    g_cell,
                     _cell_str(f"H{r}", item["pages"], 0),
                     _cell_num(f"I{r}", item["count"], 3),
                 ],
@@ -613,7 +663,10 @@ def build_csv_bytes(payload: dict[str, Any], preset: str = "1c_materials") -> by
         for item in _aggregate_materials(list(payload.get("materials") or [])):
             qty = item["qty"]
             price = item["price"]
-            total = (qty * price) if price is not None else None
+            if item.get("is_partial"):
+                total: float | None = float(item.get("priced_sum") or 0.0)
+            else:
+                total = (qty * price) if price is not None else None
             writer.writerow(
                 [
                     _safe_text(item["name"]),

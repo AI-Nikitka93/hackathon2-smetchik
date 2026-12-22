@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Исходный код данного репозитория («Сметчик» v1.2.0) распространяется под лицензией **MIT** (см. [LICENSE](LICENSE)).  
+Исходный код данного репозитория («Сметчик» v1.3.0) распространяется под лицензией **MIT** (см. [LICENSE](LICENSE)).  
 Ниже перечислены сторонние зависимости и локальные OCR-модели, которые устанавливаются отдельно из PyPI, ModelScope и HuggingFace. **В v1.1.0 полностью исключён `pymupdf` (`AGPL-3.0`): все runtime- и dev-зависимости имеют пермиссивные лицензии (`MIT`, `Apache-2.0`, `BSD-3-Clause`).**
 
 ## Runtime-зависимости (`requirements.txt` / `requirements.lock`)
@@ -23,6 +23,7 @@
 | `pytest` | `9.2.0` | MIT | Запуск автотестов |
 | `pytesseract` | `0.3.13` | Apache-2.0 | Опциональный fallback на локальный Tesseract (выключен по умолчанию) |
 | `openvino` | `2026.5.1` | Apache-2.0 | Опциональный CPU-бэкенд (`--backend openvino`, `requirements-openvino.txt`, +~250 MiB к `.venv`) |
+| `pyinstaller` | `6.22.3` | GPL-2.0-or-later with bootloader exception | Только сборка портативного EXE (`requirements-build.txt`; исключение bootloader разрешает распространять собранный продукт под MIT) |
 
 Полный зафиксированный перечень прямых и транзитивных runtime-зависимостей см. в [`requirements.lock`](requirements.lock).
 

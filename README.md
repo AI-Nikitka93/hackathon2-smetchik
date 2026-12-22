@@ -1,11 +1,11 @@
 # Сметчик — разбор рабочей документации (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)
-[![Beta EXE](https://img.shields.io/badge/portable%20beta-v1.3.0--beta-orange)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta)
+[![Release](https://img.shields.io/badge/release-v1.3.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)
+[![Portable EXE](https://img.shields.io/badge/windows-portable%20EXE-2ea44f)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-99%20passed-brightgreen)](#запуск-тестов)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#разработка)
 
 **Русский** | [English](README.en.md)
@@ -21,21 +21,21 @@
 </p>
 <p align="center"><em>Визуальный оверлей <code>--debug-dir</code> на синтетическом примере <code>demo_sample.pdf</code> из релиза <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (конкурсный документ не публикуется).</em></p>
 
-## Скачать `v1.3.0-beta` Portable EXE (Windows 10/11 x64, без Python)
+## Скачать `v1.3.0` Portable EXE (Windows 10/11 x64, без Python)
 
-> **Статус:** `Pre-release` (бета). Стабильной версией (`Latest`) остаётся [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
+> **Статус:** стабильный релиз (`Latest`).
 
-**[Скачать `Smetchik-1.3.0-beta-win64-Portable.zip` (127.26 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/Smetchik-1.3.0-beta-win64-Portable.zip)** · [Страница релиза `v1.3.0-beta`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/SHA256SUMS.txt)
+**[Скачать `Smetchik-1.3.0-win64-Portable.zip` (124.50 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0/Smetchik-1.3.0-win64-Portable.zip)** · [Страница релиза `v1.3.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0/SHA256SUMS.txt)
 
 1. **Полностью распакуйте архив** в обычную папку (например, `D:\Smetchik`) — не запускайте `Smetchik.exe` прямо из ZIP.
 2. Запустите **`Smetchik.exe`** двойным кликом — Python и интернет **не нужны** (все 7 локальных OCR-моделей уже встроены).
-3. Если Windows SmartScreen покажет предупреждение (бета без платной цифровой подписи), нажмите **«Подробнее» → «Выполнить в любом случае»**.
-4. **Адаптация под слабые ПК и 2× ускорение:** автоподбор потоков CPU (`2..8` в Studio; на 16 ГБ ноутбуке **`121 s → 61 s`**), авторежим **«Экономный (8 ГБ)»** (`−42%` пиковой ОЗУ: `1556.9 → 903.2 MiB`), переключение вручную в окне **«О программе»**. *(SHA-256 архива: `b6782c5d988c0c4f5b75ca2fc52d80d7f7b90b3a2b395f345d2be4c09e8b640a`.)*
+3. Если Windows SmartScreen покажет предупреждение (сборка без платной цифровой подписи), нажмите **«Подробнее» → «Выполнить в любом случае»**.
+4. **Адаптация под слабые ПК (8 ГБ ОЗУ) и потоковая загрузка:** автоподбор потоков CPU (`2..8` в Studio), авторежим **«Экономный (8 ГБ)»** (`−42.4%` пиковой ОЗУ на 9-стр. PDF: `1564.4 → 901.7 MiB` в `Smetchik.exe` и `1558.8 → 897.1 MiB` в `.venv`), пре-рендер ограничение PDFium до аллокации, потоковый приём файлов/пачек фото с бюджетом пикселей (`400 Мпкс`) и живое переключение режима в окне **«О программе»**. *(SHA-256 архива: `2585fb17ffccbcf9037b7562b5df99aa70a9d721d4e628e4b02b0d13d74cf1c1`.)*
 
-## Быстрый старт (Windows, без консоли — стабильная `v1.2.0`)
+## Быстрый старт (из исходников, Windows)
 
 1. Установите [Python 3.10+](https://www.python.org/downloads/) (при установке поставьте галочку **«Add python.exe to PATH»**).
-2. Скачайте и распакуйте ZIP-архив из [релиза v1.2.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
+2. Скачайте и распакуйте ZIP-архив исходников из [релиза v1.3.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0).
 3. Дважды кликните **`run_studio.bat`** — при первом запуске программа сама подготовит окружение и скачает локальные файлы распознавания (~31 МБ), после чего откроется окно **Сметчик Studio**: перетащите PDF или фото → сверьте таблицы рядом со сканом → скачайте готовый Excel или `answer.json`. *(Если нужен только JSON без окна — дважды кликните `run_smetchik.bat`.)*
 
 ## Предварительные требования и получение проекта
@@ -44,8 +44,8 @@
 - **Python 3.10+** (проверено на Python `3.12.10`). На Windows скачайте официальный установщик с [python.org](https://www.python.org/downloads/) и при установке отметьте **«Add python.exe to PATH»**. Проверить установку: `python --version` (или `python3 --version` на Linux/macOS).
 - **Диск и память:** ~**321 MiB** на диске (чистый runtime `.venv` ~`290 MiB` + модели ~`31.13 MiB`; почти в **2× меньше** v1.0.0 за счёт отказа от `pymupdf` и выноса `scipy`/`pytest`/`pytesseract` в `requirements-dev.txt`). Страницы читаются потоково по одной.
 - **Получение проекта (выберите один способ):**
-  - **GitHub Releases (`v1.2.0`):** скачайте архив исходников (а также синтетический пример `demo_sample.pdf` и `demo_sample_expected.json` для проверки) со страницы [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) и распакуйте.
-  - **Git:** `git clone --branch v1.2.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git` и перейдите в папку проекта (`cd hackathon2-smetchik`).
+  - **GitHub Releases (`v1.3.0`):** скачайте портативный EXE или архив исходников (синтетический пример `demo_sample.pdf` и `demo_sample_expected.json` доступны в [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)) со страницы [Releases](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0) и распакуйте.
+  - **Git:** `git clone --branch v1.3.0 https://github.com/AI-Nikitka93/hackathon2-smetchik.git` и перейдите в папку проекта (`cd hackathon2-smetchik`).
 
 ## Установка
 
@@ -102,7 +102,7 @@ python -m venv .venv
 ```
 
 - **0 новых зависимостей** — сервер (`scripts/studio_app.py`) и экспорт в `.xlsx`/CSV (`scripts/xlsx_export.py`) написаны на чистом stdlib Python и работают строго локально на `127.0.0.1`.
-- **Возможности Studio v1.2.0:** загрузка PDF, фото или пачки фото (до 200 листов), сверка таблиц рядом со сканом (комфортная вёрстка под экраны `1280×800` без горизонтального скролла), вкладка **«Требуют ввода»** для зачёркнутых/нечитаемых чисел, добавление/удаление и правка строк клавишей `Enter`, `Undo/Redo`, защита от случайного закрытия, загрузка прайсов CSV (`UTF-8` / `Windows-1251`), выгрузка в готовый Excel `.xlsx` с формулами и кнопка отмены; **поддержка дорожных смет РБ (НРР-2022):** расширенные единицы и шапки, многострочные объединённые подзаголовки, выравнивание теней на тёмных сканах, фильтрация ложных колонок от цветных печатей и восстановление обрезанных десятичных дробей. *(Тех. детали: лимит пакета `150 MiB` с `--independent-pages`, кэшированные значения `<v>` у формул, `beforeunload` + confirm, RFC-4180, светлая/тёмная тема, строгий CSP nonce и `Host` с портом, `Escape` для меню и `prefers-reduced-motion`.)*
+- **Возможности Studio v1.3.0:** всё из `v1.2.0` (загрузка PDF/фото/пачек до 200 листов, сверка рядом со сканом под `1280×800`, «Требуют ввода», `Undo/Redo`, прайсы CSV, экспорт Excel `.xlsx` с формулами, поддержка дорожных смет РБ НРР-2022) **плюс:** согласованность частичных цен в UI/XLSX/CSV (включая компактные диапазоны `SUM` для `>40` строк), единый список `export_valid_units()`, cookie-авторизация для `/artifacts/` (без `?token=` в `img[src]`), улучшенный контраст тёмной темы (WCAG AA), потоковый приём файлов/пачек с бюджетом пикселей, семафор параллельного экспорта (`429`), пре-рендер ограничение PDFium в режиме **8 ГБ ОЗУ** и живое применение `lowMem` из настроек. *(Тех. детали: лимит пакета `150 MiB` с `--independent-pages`, кэшированные значения `<v>` у формул, `beforeunload` + confirm, RFC-4180, светлая/тёмная тема, строгий CSP nonce и `Host` с портом, `Escape` для меню и `prefers-reduced-motion`.)*
 - **Эталонный `answer.json` неизменен:** Studio запускает `solve.py` отдельным процессом и не подменяет автоматический вывод на конкурсном PDF.
 
 ### В 1 клик (Windows, без командной строки)
@@ -129,12 +129,13 @@ python -m venv .venv
 - `--models-dir <path>` — путь к папке с локальными моделями (по умолчанию `./models`; контрольные суммы SHA-256 проверяются автоматически);
 - `--threads <N>` — число потоков ONNX Runtime / OpenVINO и BLAS/OMP (`>= 1`, по умолчанию `1` для строгого детерминизма);
 - `--backend {onnxruntime,openvino}` — бэкенд инференса OCR (по умолчанию `onnxruntime`; `openvino` требует `requirements-openvino.txt`);
+- `--low-mem {auto,on,off}` — профиль памяти для ПК с 8 ГБ ОЗУ (`auto` по умолчанию);
 - `--dpi <N>` — DPI рендера для векторных/повёрнутых страниц PDF (`50..600`, по умолчанию `250`);
 - `--use-tesseract` — включить опциональный fallback на Tesseract (по умолчанию выключен);
 - `--independent-pages` — обрабатывать каждый лист независимо (без межстраничного переноса состояния и общего консенсуса марок; удобно для пачки разрозненных фото);
 - `--debug-dir <path>` — сохраняет оверлеи сеток таблиц (`PNG`, с поддержкой Unicode/кириллических путей), распознанные ячейки и сводку по страницам; очистка старых артефактов выполняется только в папке, отмеченной файлом `.smetchik_debug` (манифест записывается даже при прерывании);
 - `-v` — подробный лог по каждой странице (при ошибке также выводит полный traceback);
-- `--version` — вывести версию (`smetchik 1.2.0`).
+- `--version` — вывести версию (`smetchik 1.3.0`).
 
 **Коды возврата:** `0` — успех; `1` — ошибка обработки PDF/моделей/runtime; `2` — ошибка аргументов командной строки (недопустимый `--dpi`/`--threads`, директория вместо файла, совпадение входа и выхода).
 
@@ -173,7 +174,7 @@ python -m venv .venv
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Ожидаемый результат: **`93 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
+Ожидаемый результат: **`99 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
 
 ## Время и ресурсы
 
@@ -181,7 +182,10 @@ python -m venv .venv
 - **Диск и память:** **`321.0 MiB`** на диске (чистый runtime `.venv` `289.89 MiB` + `./models/` `31.13 MiB`, **`-45.9%`** к v1.0.0 `593.8 MiB`); пик RAM на 9-стр. скане — **`1550.5 MiB`** (`-115.2 MiB` к v1.0.0 `1665.7 MiB`). Лимиты безопасности: до `500` страниц, `120 000 000` пикселей/лист, `100 MiB` на встроенное изображение.
 - **Прогон на выданном 9-страничном PDF (все варианты дали побайтово идентичный `answer.json`, `21 materials`, `51 works`, `SHA256: 281AA4D66C270480F7F147AF9E750576DE8390CA53A04AF8D344FBFC8A0E40C5`, LF):**
   - `onnxruntime --threads 1` (default): **`36.50 s`** (`1.40×` быстрее v1.0.0 `51.25 s`), Peak RAM `1550.5 MiB`;
-  - `onnxruntime --threads 4`: **`25.64 s`** (`2.00×`), Peak RAM `1555.4 MiB`;
+  - `onnxruntime --threads 4 --low-mem off` (`.venv`, свежий прогон v1.3.0): **`24.99 s`**, PeakWS **`1558.8 MiB`** (точный `SHA256`);
+  - `onnxruntime --threads 4 --low-mem on` (`.venv`, экономный 8 ГБ): **`17.53 s`**, PeakWS **`897.1 MiB`** (**`−42.4%`**, `21M/51W`, все количества и ед. изм. совпадают; возможны единичные различия букв в тексте OCR);
+  - `Smetchik.exe --threads 4 --low-mem off` (portable): **`25.66 s`**, PeakWS **`1564.4 MiB`** (точный `SHA256`);
+  - `Smetchik.exe --threads 4 --low-mem on` (portable, экономный 8 ГБ): **`21.14 s`**, PeakWS **`901.7 MiB`** (**`−42.4%`**, `21M/51W`);
   - `onnxruntime --threads 8`: **`16.33 s`** (`3.14×`), Peak RAM `1560.4 MiB`;
   - `openvino --threads 1` (опциональный `requirements-openvino.txt`, `.venv` `531.4 MiB`): **`18.86 s`** (`2.72×`), Peak RAM `2702.6 MiB`;
   - `openvino --threads 4`: **`10.99 s`** (`4.66×`), Peak RAM `2804.2 MiB`.
