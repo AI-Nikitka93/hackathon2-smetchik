@@ -1,6 +1,7 @@
 # Сметчик — разбор рабочей документации (PDF → `answer.json`)
 
 [![Release](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)
+[![Beta EXE](https://img.shields.io/badge/portable%20beta-v1.3.0--beta-orange)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
@@ -20,7 +21,18 @@
 </p>
 <p align="center"><em>Визуальный оверлей <code>--debug-dir</code> на синтетическом примере <code>demo_sample.pdf</code> из релиза <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (конкурсный документ не публикуется).</em></p>
 
-## Быстрый старт (Windows, без консоли)
+## Скачать `v1.3.0-beta` Portable EXE (Windows 10/11 x64, без Python)
+
+> **Статус:** `Pre-release` (бета). Стабильной версией (`Latest`) остаётся [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
+
+**[Скачать `Smetchik-1.3.0-beta-win64-Portable.zip` (127.26 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/Smetchik-1.3.0-beta-win64-Portable.zip)** · [Страница релиза `v1.3.0-beta`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/SHA256SUMS.txt)
+
+1. **Полностью распакуйте архив** в обычную папку (например, `D:\Smetchik`) — не запускайте `Smetchik.exe` прямо из ZIP.
+2. Запустите **`Smetchik.exe`** двойным кликом — Python и интернет **не нужны** (все 7 локальных OCR-моделей уже встроены).
+3. Если Windows SmartScreen покажет предупреждение (бета без платной цифровой подписи), нажмите **«Подробнее» → «Выполнить в любом случае»**.
+4. **Адаптация под слабые ПК и 2× ускорение:** автоподбор потоков CPU (`2..8` в Studio; на 16 ГБ ноутбуке **`121 s → 61 s`**), авторежим **«Экономный (8 ГБ)»** (`−42%` пиковой ОЗУ: `1556.9 → 903.2 MiB`), переключение вручную в окне **«О программе»**. *(SHA-256 архива: `b6782c5d988c0c4f5b75ca2fc52d80d7f7b90b3a2b395f345d2be4c09e8b640a`.)*
+
+## Быстрый старт (Windows, без консоли — стабильная `v1.2.0`)
 
 1. Установите [Python 3.10+](https://www.python.org/downloads/) (при установке поставьте галочку **«Add python.exe to PATH»**).
 2. Скачайте и распакуйте ZIP-архив из [релиза v1.2.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).

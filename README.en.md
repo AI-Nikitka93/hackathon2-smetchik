@@ -1,6 +1,7 @@
 # Smetchik — Engineering Documentation Parser (PDF → `answer.json`)
 
 [![Release](https://img.shields.io/badge/release-v1.2.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0)
+[![Beta EXE](https://img.shields.io/badge/portable%20beta-v1.3.0--beta-orange)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#performance--resources)
@@ -20,7 +21,18 @@ Zero LLMs/VLMs, zero cloud APIs, and zero outbound network calls at runtime.
 </p>
 <p align="center"><em><code>--debug-dir</code> overlay generated from the synthetic <code>demo_sample.pdf</code> attached to Release <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (no private contest PDFs are published).</em></p>
 
-## Quick Start (Windows, No Terminal)
+## Download `v1.3.0-beta` Portable EXE (Windows 10/11 x64, No Python)
+
+> **Status:** `Pre-release` (beta). [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) remains the stable `Latest` release.
+
+**[Download `Smetchik-1.3.0-beta-win64-Portable.zip` (127.26 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/Smetchik-1.3.0-beta-win64-Portable.zip)** · [Release page `v1.3.0-beta`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0-beta) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0-beta/SHA256SUMS.txt)
+
+1. **Extract the entire archive** to a regular folder (e.g. `D:\Smetchik`) — do not launch `Smetchik.exe` from inside the ZIP.
+2. Double-click **`Smetchik.exe`** — **no Python and no internet required** (all 7 local OCR models are bundled).
+3. If Windows SmartScreen displays a warning (unsigned beta build), click **"More info" → "Run anyway"**.
+4. **Low-RAM & 2× laptop speedup:** auto CPU thread selection (`2..8` in Studio; **`121 s → 61 s`** on a 16 GB laptop), automatic **8 GB Low-Memory** profile (`−42%` PeakWS: `1556.9 → 903.2 MiB`), manual toggle under **About**. *(Archive SHA-256: `b6782c5d988c0c4f5b75ca2fc52d80d7f7b90b3a2b395f345d2be4c09e8b640a`.)*
+
+## Quick Start (Windows, No Terminal — stable `v1.2.0`)
 
 1. Install [Python 3.10+](https://www.python.org/downloads/) (check **"Add python.exe to PATH"** during setup).
 2. Download and extract the ZIP archive from [Release v1.2.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0).
