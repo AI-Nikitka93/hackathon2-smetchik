@@ -1,11 +1,11 @@
 # Сметчик — разбор рабочей документации (PDF → `answer.json`)
 
-[![Release](https://img.shields.io/badge/release-v1.3.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)
-[![Portable EXE](https://img.shields.io/badge/windows-portable%20EXE-2ea44f)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/release-v1.4.0-blue)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.4.0)
+[![Portable EXE](https://img.shields.io/badge/windows-portable%20EXE-2ea44f)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.4.0)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT%20(v1.3.0%20base)-green)](LICENSE)
 [![Offline](https://img.shields.io/badge/mode-offline%20%C2%B7%20zero--LLM-success)](#время-и-ресурсы)
-[![Tests](https://img.shields.io/badge/tests-99%20passed-brightgreen)](#запуск-тестов)
+[![Tests](https://img.shields.io/badge/tests-147%20passed-brightgreen)](#запуск-тестов)
 [![Built with](https://img.shields.io/badge/built%20with-Gemini%20Helium-8E75B2)](#разработка)
 
 **Русский** | [English](README.en.md)
@@ -21,18 +21,19 @@
 </p>
 <p align="center"><em>Визуальный оверлей <code>--debug-dir</code> на синтетическом примере <code>demo_sample.pdf</code> из релиза <a href="https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0">v1.2.0</a> (конкурсный документ не публикуется).</em></p>
 
-## Скачать `v1.3.0` Portable EXE (Windows 10/11 x64, без Python)
+## Скачать `v1.4.0` Portable EXE (Windows 10/11 x64, без Python)
 
-> **Статус:** стабильный релиз (`Latest`).
+> **Статус:** актуальный стабильный релиз (`Latest`). Проверено на **273 реальных документах** (`228` PDF корпуса + `45` стресс-файлов): **`0` новых ошибок**, **`0` потерь строк**, **`0` PUA-символов**, **`147 passed`**.
 
-**[Скачать `Smetchik-1.3.0-win64-Portable.zip` (124.50 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0/Smetchik-1.3.0-win64-Portable.zip)** · [Страница релиза `v1.3.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0) · [`SHA256SUMS.txt`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.3.0/SHA256SUMS.txt)
+**[⬇ Скачать `Smetchik-1.4.0-win64-Portable.zip` (129.92 MiB)](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.4.0/Smetchik-1.4.0-win64-Portable.zip)** · [Страница релиза `v1.4.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.4.0) · [`.sha256`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/download/v1.4.0/Smetchik-1.4.0-win64-Portable.zip.sha256)
 
 1. **Полностью распакуйте архив** в обычную папку (например, `D:\Smetchik`) — не запускайте `Smetchik.exe` прямо из ZIP.
-2. Запустите **`Smetchik.exe`** двойным кликом — Python и интернет **не нужны** (все 7 локальных OCR-моделей уже встроены).
-3. Если Windows SmartScreen покажет предупреждение (сборка без платной цифровой подписи), нажмите **«Подробнее» → «Выполнить в любом случае»**.
-4. **Адаптация под слабые ПК (8 ГБ ОЗУ) и потоковая загрузка:** автоподбор потоков CPU (`2..8` в Studio), авторежим **«Экономный (8 ГБ)»** (`−42.4%` пиковой ОЗУ на 9-стр. PDF: `1564.4 → 901.7 MiB` в `Smetchik.exe` и `1558.8 → 897.1 MiB` в `.venv`), пре-рендер ограничение PDFium до аллокации, потоковый приём файлов/пачек фото с бюджетом пикселей (`400 Мпкс`) и живое переключение режима в окне **«О программе»**. *(SHA-256 архива: `2585fb17ffccbcf9037b7562b5df99aa70a9d721d4e628e4b02b0d13d74cf1c1`.)*
+2. Запустите **`Smetchik.exe`** двойным кликом — Python и интернет **не нужны** (все локальные модели и словарные данные уже встроены, **`0 LLM/VLM`**, **`0 AGPL`**).
+3. Если Windows SmartScreen покажет предупреждение (сборка без платного EV/OV-сертификата), нажмите **«Подробнее» → «Выполнить в любом случае»**.
+4. **Ключевые улучшения `v1.4.0`:** ускорение **`1.5–8.8×`** на цифровых PDF (**`1.63×`** в среднем по корпусу), на **`8–33%`** быстрее на крупных чертежах A0/A1, **`365`** исправленных опечаток и префиксов `ГОСТ` / `ТУ` без искажения цифр и сокращений, профиль **«Экономный (8 ГБ ОЗУ)»** (`−42.4%` пиковой памяти). *(SHA-256 архива: `a70eea83742e57fadce7f8d328ceb3109acbbb36363673cf2a38c48d32373871`.)*
+5. **О доступе к исходному коду:** в публичной ветке `master` размещена открытая база **`v1.3.0`** (MIT). Актуальная **`v1.4.0`** поставляется как скомпилированный Portable-пакет для Windows x64; полный исходный код `v1.4.0` хранится в закрытом репозитории `AI-Nikitka93/smetchik-v140-private` и предоставляется членам жюри по запросу.
 
-## Быстрый старт (из исходников, Windows)
+## Быстрый старт (открытая база `v1.3.0` из исходников, Windows)
 
 1. Установите [Python 3.10+](https://www.python.org/downloads/) (при установке поставьте галочку **«Add python.exe to PATH»**).
 2. Скачайте и распакуйте ZIP-архив исходников из [релиза v1.3.0](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0).
@@ -174,7 +175,7 @@ python -m venv .venv
 .venv\Scripts\python -m pytest tests/ --basetemp .pytest_tmp -v
 ```
 
-Ожидаемый результат: **`99 passed`** (код возврата `0`, с установленным `requirements-dev.txt`).
+Ожидаемый результат: **`99 passed`** в открытой базе `v1.3.0` (**`147 passed`** в сборке `v1.4.0`, код возврата `0`).
 
 ## Время и ресурсы
 
@@ -193,19 +194,15 @@ python -m venv .venv
 
 ## История проекта
 
-Путь от первого прототипа (`124–131 s` на 1 потоке) до стабильного портативного **Windows EXE** с экономией памяти **`−42.4%`** и **`99` автотестами** занял 3 дня (полный журнал — в **[CHANGELOG.md](CHANGELOG.md)**, инженерные детали — в **[SOLUTION.md](SOLUTION.md)**):
+Путь от первого прототипа (`124–131 s` на 1 потоке) до скомпилированного портативного **Windows EXE `v1.4.0`**, проверенного на **273 реальных документах**, с **`147` автотестами** (полный журнал — в **[CHANGELOG.md](CHANGELOG.md)**):
 
-```mermaid
-flowchart LR
-    P["Прототип · 20 дек"] --> V10["v1.0.0 · Studio"] --> V11["v1.1.0 · 0 AGPL"] --> V12["v1.2.0 · 62 НРР-2022"] --> V13["v1.3.0 Latest · EXE"]
-```
-
-| Версия | Дата | Диск / Архив | Время (4 потока) | Пик ОЗУ | Тесты | Ключевой результат |
+| Версия | Дата | Диск / Архив | Скорость / Время | Пик ОЗУ | Тесты | Ключевой результат |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
-| **[`v1.3.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0)** *(Latest)* | 2026-12-22 | `124.50 MiB` *(ZIP)* | `25.66 s` · `21.14 s` *(8 ГБ)* | **`901.7 MiB`** *(−42.4%)* | **`99`** | Portable EXE без Python, Slice A/B, потоковые загрузки |
-| [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) | 2026-12-21 | `321.0 MiB` *(`.venv`)* | `25.64 s` | `1550.5 MiB` | `93` | 62 сборника НРР-2022 РБ, печати/тени, `1280×800` UI |
-| [`v1.1.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) | 2026-12-21 | `321.0 MiB` *(−45.9%)* | `25.64 s` *(16.33 s на 8 т.)* | `1550.5 MiB` | `83` | Удалён `pymupdf` (`AGPL-3.0`), `PP-LCNet`, `OpenVINO` |
-| [`v1.0.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0) | 2026-12-21 | `593.8 MiB` *(`.venv`)* | `51.25 s` *(1 поток)* | `1665.7 MiB` | `77` | 100% офлайн PDF/фото → `answer.json`, Smetchik Studio |
+| **[`v1.4.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.4.0)** *(Latest)* | 2026‑12‑23 | `129.92 MiB` *(ZIP)* | `1.5–8.8×` *(цифр. PDF)* · `1.63×` *(корпус)* | **`−42.4%`** *(8 ГБ)* | **`147`** | Нативный Portable EXE, **273/273 док.**, `365` испр. опечаток/`ГОСТ` |
+| [`v1.3.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.3.0) *(open base)* | 2026‑12‑22 | `124.50 MiB` *(ZIP)* | `25.66 s` · `21.14 s` *(8 ГБ)* | **`901.7 MiB`** | `99` | Первый Portable EXE, профиль 8 ГБ ОЗУ, Slice A/B |
+| [`v1.2.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.2.0) | 2026‑12‑21 | `321.0 MiB` *(`.venv`)* | `25.64 s` | `1550.5 MiB` | `93` | 62 сборника НРР-2022 РБ, печати/тени, `1280×800` UI |
+| [`v1.1.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.1.0) | 2026‑12‑21 | `321.0 MiB` *(−45.9%)* | `25.64 s` *(16.33 s @ 8t)* | `1550.5 MiB` | `83` | Удалён `pymupdf` (`AGPL-3.0`), `PP-LCNet`, `OpenVINO` |
+| [`v1.0.0`](https://github.com/AI-Nikitka93/hackathon2-smetchik/releases/tag/v1.0.0) | 2026‑12‑21 | `593.8 MiB` *(`.venv`)* | `51.25 s` *(1 поток)* | `1665.7 MiB` | `77` | 100% офлайн PDF/фото → `answer.json`, Smetchik Studio |
 
 ## Обновление и удаление
 
